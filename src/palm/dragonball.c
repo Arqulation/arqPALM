@@ -690,6 +690,9 @@ void dbWrite(struct DbState* s, const struct DbBoard* board, uint32_t offset, ui
 	}
 	if (offset >= PORTS && offset < PORTS_END) {
 		put(s, offset, data, upper, lower);
+		if (offset == PORTS + 8 * DB_PORT_D && lower) {
+			s->edges &= ~((uint32_t) (data & 0x0f) << 8);   // an edge that INT0 to 3 caught is let go of by a 1 to its pin
+		}
 		board->driven(board->context, (enum DbPort) ((offset - PORTS) / 8));
 		dbPins(s, board);
 		schedule(s);
