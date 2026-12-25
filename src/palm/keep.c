@@ -138,6 +138,7 @@ bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t 
 	if (good) {
 		uint64_t const then = get(data + NOW, 8);
 		memcpy(palm->ram, ram, ramSize);
+		palmForgetPlaces(palm);
 		dbClockSet(&palm->m.db, data + CLOCK, now > then ? now - then : 0);
 		palmReset(palm);
 	}

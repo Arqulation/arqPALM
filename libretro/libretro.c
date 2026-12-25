@@ -542,7 +542,13 @@ bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < retro_serialize_size()) {
 		return false;
 	}
-	palmSaveState(&palm, data);
+	// Run-ahead's states (and preemptive frames') are only for this core as it runs, and made every frame
+	enum retro_savestate_context context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE) {
+		palmSaveQuick(&palm, data);
+	} else {
+		palmSaveState(&palm, data);
+	}
 	memcpy((uint8_t*) data + palmStateSize(&palm), &stylus, sizeof(stylus));
 	return true;
 }

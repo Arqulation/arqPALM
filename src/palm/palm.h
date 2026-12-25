@@ -103,6 +103,8 @@ struct PalmLoader {
 	struct PalmItem now;
 };
 
+enum { PALM_TOUCH = 12, PALM_PLACES = 8 };   // pages of 4 KB
+
 struct Palm {
 	enum PalmModelId model;
 	bool plain;         // (its ROM's)
@@ -118,6 +120,10 @@ struct Palm {
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
 	int16_t samples[PALM_FRAME_TICKS * 2];   // a stereo pair for each tick of the crystal
 	uint32_t time;       // for its clock as a game is put in: seconds since the start of 1904; 0 leaves the clock be
+	// For states taken again and again: a bit for each of the last places one went, on when what the page has may not be there
+	uint8_t touched[PALM_RAM_SIZE >> PALM_TOUCH];
+	struct { const uint8_t* at; uint32_t mark; } places[PALM_PLACES];
+	uint32_t marks;
 	uint32_t romStart;   // where in the ROM it starts from a reset
 	uint8_t rom[PALM_ROM_SIZE], ram[PALM_RAM_SIZE];   // big-endian, as the bus has them
 	// For the runner: told of each access to a register or to nothing at all
@@ -147,7 +153,12 @@ void palmDrawStrip(uint32_t* strip);
 
 size_t palmStateSize(const struct Palm* palm);
 void palmSaveState(const struct Palm* palm, uint8_t* out);
+// The same, for running ahead: into a place that has one of these before, only the memory changed since is copied, and as it
+// is loaded only what changed after it. The state is a whole one, but for a number in it that others have as 0.
+void palmSaveQuick(struct Palm* palm, uint8_t* out);
 bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size);
+// The memory was changed by other than the machine
+void palmForgetPlaces(struct Palm* palm);
 
 // The bus, a word at a time; upper and lower say which bytes of it
 uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower);

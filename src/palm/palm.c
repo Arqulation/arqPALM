@@ -188,11 +188,14 @@ uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 
 void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, bool lower) {
 	if (address < palmModels[palm->model].ramSize) {
+		palm->touched[address >> PALM_TOUCH] = 0xff;
 		put(palm->ram + address, data, upper, lower);
 		return;
 	}
 	if (memoryAgain(palm, address)) {
-		put(palm->ram + (address & (palmModels[palm->model].ramSize - 1)), data, upper, lower);
+		address &= palmModels[palm->model].ramSize - 1;
+		palm->touched[address >> PALM_TOUCH] = 0xff;
+		put(palm->ram + address, data, upper, lower);
 		return;
 	}
 	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && palm->loader) {
@@ -419,6 +422,7 @@ static void resetChips(struct Palm* palm, bool power) {
 
 void palmPower(struct Palm* palm) {
 	memset(palm->ram, 0, sizeof(palm->ram));
+	palmForgetPlaces(palm);
 	memset(&palm->m, 0, sizeof(palm->m));
 	palm->board = (struct DbBoard) { palm, pins, driven, touchExchange, cardExchange, mapped, ticked };
 	resetChips(palm, true);
@@ -454,26 +458,90 @@ void palmRunFrame(struct Palm* palm) {
 
 // --- States: a header, the machine, the processor and the memory the model has
 
-enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 5, HEADER = 3 * sizeof(uint32_t) };
+enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 6, HEADER = 4 * sizeof(uint32_t), MARK = 3 * sizeof(uint32_t), TAIL = sizeof(uint32_t) };
 
 static size_t memorySize(const struct Palm* palm) { return palmModels[palm->model].ramSize + (screenOf(palm) == PALM_MEDIAQ ? MQ_SIZE : 0); }
+static size_t memoryAt(const struct Palm* palm) { return HEADER + sizeof(palm->m) + palmCpuStateSize(); }
 
-size_t palmStateSize(const struct Palm* palm) {
-	return HEADER + sizeof(palm->m) + palmCpuStateSize() + memorySize(palm);
+size_t palmStateSize(const struct Palm* palm) { return memoryAt(palm) + memorySize(palm) + TAIL; }
+
+static void saveChips(const struct Palm* palm, uint8_t* out, uint32_t mark) {
+	uint32_t const header[4] = { STATE_MAGIC, STATE_VERSION, palm->model | (uint32_t) palm->version << 8, mark };
+	memcpy(out, header, HEADER);
+	memcpy(out + HEADER, &palm->m, sizeof(palm->m));
+	palmCpuStateSave(out + HEADER + sizeof(palm->m));
+	memcpy(out + palmStateSize(palm) - TAIL, &mark, TAIL);
 }
 
 void palmSaveState(const struct Palm* palm, uint8_t* out) {
-	uint32_t const header[3] = { STATE_MAGIC, STATE_VERSION, palm->model | (uint32_t) palm->version << 8 };
-	memcpy(out, header, HEADER);
-	out += HEADER;
-	memcpy(out, &palm->m, sizeof(palm->m));
-	out += sizeof(palm->m);
-	palmCpuStateSave(out);
-	memcpy(out + palmCpuStateSize(), palm->ram, memorySize(palm));
+	saveChips(palm, out, 0);
+	memcpy(out + memoryAt(palm), palm->ram, memorySize(palm));
+}
+
+void palmForgetPlaces(struct Palm* palm) { memset(palm->places, 0, sizeof(palm->places)); }
+
+// Which of the places this is, if it still has at both its ends the mark it was given
+static int placeOf(const struct Palm* palm, const uint8_t* at) {
+	uint32_t first, last;
+	for (int i = 0; i < PALM_PLACES; i++) {
+		if (palm->places[i].at == at) {
+			memcpy(&first, at + MARK, sizeof(first));
+			memcpy(&last, at + palmStateSize(palm) - TAIL, sizeof(last));
+			return first == palm->places[i].mark && last == first && first ? i : -1;
+		}
+	}
+	return -1;
+}
+
+void palmSaveQuick(struct Palm* palm, uint8_t* out) {
+	uint32_t const ramSize = palmModels[palm->model].ramSize, page = 1u << PALM_TOUCH;
+	int place = placeOf(palm, out);
+	uint8_t* const memory = out + memoryAt(palm);
+	bool const known = place >= 0;
+	if (!known) {
+		place = (int) (palm->marks % PALM_PLACES);
+		for (int i = 0; i < PALM_PLACES; i++) {
+			if (palm->places[i].at == out) {
+				place = i;
+			}
+		}
+	}
+	uint8_t const bit = (uint8_t) (1u << place);
+	for (uint32_t n = 0; n < ramSize >> PALM_TOUCH; n++) {
+		if (!known || (palm->touched[n] & bit)) {
+			memcpy(memory + n * page, palm->ram + n * page, page);
+			palm->touched[n] &= (uint8_t) ~bit;
+		}
+	}
+	memcpy(memory + ramSize, palm->ram + ramSize, memorySize(palm) - ramSize);
+	palm->marks = palm->marks + 1 ? palm->marks + 1 : 1;
+	palm->places[place].at = out;
+	palm->places[place].mark = palm->marks;
+	saveChips(palm, out, palm->marks);
+}
+
+static void loadMemory(struct Palm* palm, const uint8_t* in) {
+	uint32_t const ramSize = palmModels[palm->model].ramSize, page = 1u << PALM_TOUCH;
+	int const place = placeOf(palm, in);
+	const uint8_t* const memory = in + memoryAt(palm);
+	if (place < 0) {
+		memcpy(palm->ram, memory, memorySize(palm));
+		palmForgetPlaces(palm);
+		return;
+	}
+	uint8_t const bit = (uint8_t) (1u << place);
+	for (uint32_t n = 0; n < ramSize >> PALM_TOUCH; n++) {
+		if (palm->touched[n] & bit) {
+			memcpy(palm->ram + n * page, memory + n * page, page);
+			palm->touched[n] = (uint8_t) ~bit;   // (the other places may have it as it was)
+		}
+	}
+	memcpy(palm->ram + ramSize, memory + ramSize, memorySize(palm) - ramSize);
 }
 
 bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
-	uint32_t header[3];
+	uint32_t header[4];
+	const uint8_t* const whole = in;
 	if (size < palmStateSize(palm)) {
 		return false;
 	}
@@ -496,6 +564,6 @@ bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 	dbLoaded(&m->db);
 	mapped(palm);
 	palmCpuStateLoad(in);
-	memcpy(palm->ram, in + palmCpuStateSize(), memorySize(palm));
+	loadMemory(palm, whole);
 	return true;
 }

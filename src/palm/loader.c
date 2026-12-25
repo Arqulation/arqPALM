@@ -380,6 +380,7 @@ static int pass(struct Palm* palm, const struct PalmFiles* files, bool start) {
 		palmRunFrame(palm);
 	}
 	palm->loader = NULL;
+	palmForgetPlaces(palm);
 	return l.step == OVER ? l.failed : -1;
 }
 

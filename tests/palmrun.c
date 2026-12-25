@@ -229,6 +229,38 @@ int main(int argc, char** argv) {
 				return 1;
 			}
 		}
+		if (getenv("QUICK")) {   // as with preemptive frames: that many states kept, the oldest gone back to and run up to now
+			static uint8_t* kept[8];
+			static struct PalmInput given[8];
+			static uint8_t* whole;
+			int const n = atoi(getenv("QUICK")) & 7;
+			struct PalmInput const input = palm.input;
+			whole = whole ? whole : malloc(palmStateSize(&palm));
+			if (frame >= n && frame % 3 == 0) {
+				for (int back = n; back > 0; back--) {
+					int const slot = (frame - back) % n;
+					if (back == n && !palmLoadState(&palm, kept[slot], palmStateSize(&palm))) {
+						printf("quick state refused\n");
+						return 1;
+					}
+					palm.input = given[slot];
+					palmSaveQuick(&palm, kept[slot]);
+					palmRunFrame(&palm);
+				}
+				palm.input = input;
+			}
+			int const slot = frame % n;
+			kept[slot] = kept[slot] ? kept[slot] : malloc(palmStateSize(&palm));
+			given[slot] = input;
+			palmSaveQuick(&palm, kept[slot]);
+			// It has all of the memory, whatever was left as it was
+			palmSaveState(&palm, whole);
+			size_t const from = 16, length = palmStateSize(&palm) - 20;
+			if (memcmp(whole + from, kept[slot] + from, length)) {
+				printf("QUICK STATE DIFFERS at frame %d\n", frame);
+				return 1;
+			}
+		}
 		palmRunFrame(&palm);
 		peek(getenv("PEEK"), frame);
 		last = crc32(crc32(0, NULL, 0), (const Bytef*) palm.picture, sizeof(palm.picture));
