@@ -37,6 +37,7 @@ struct PalmModel {
 	uint8_t keys[3][4];         // what is in them
 	uint8_t id;         // what the buttons' pins say instead while port G's third is low (0: nothing)
 	uint8_t battery;    // the touch chip's input that is the battery
+	uint16_t charge;    // what it reads of a good one: a cell of 4.1 volts, or two fresh AAAs, each by its own divider
 	bool colour;        // an S1D13706 works its screen, else the DragonBall itself
 };
 extern const struct PalmModel palmModels[PALM_MODELS];
