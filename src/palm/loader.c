@@ -15,6 +15,8 @@ enum {
 	CALL = 0x20, ONWARD = 0x34,
 	TABLE = 0x122,          // where the system keeps the address of its calls' table
 	EVT_GET_EVENT = 0xa11d,
+	BUTTON_PREFERENCE = 20, // which program the first of the four buttons starts
+	NO_PROGRAM = 0x61725130,
 	LONGEST = 3000,         // frames, for a system to start and take everything
 };
 
@@ -22,7 +24,7 @@ enum {
 	MemHandleToLocalID = 0xa020, MemHandleLock = 0xa021, MemHandleUnlock = 0xa022, DmCreateDatabase = 0xa041, DmFindDatabase = 0xa045,
 	DmSetDatabaseInfo = 0xa047, DmOpenDatabase = 0xa049, DmCloseDatabase = 0xa04a, DmSetRecordInfo = 0xa051, DmNewRecord = 0xa055,
 	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysReset = 0xa08c, SysUIAppSwitch = 0xa0a7,
-	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, TimHandleInterrupt = 0xa0fb, PenCalibrate = 0xa271,
+	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, TimHandleInterrupt = 0xa0fb, PenCalibrate = 0xa271, PrefSetPreference = 0xa2d2,
 };
 
 static const uint16_t code[] = {
@@ -73,7 +75,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 
 enum Step {
 	START, SET_CLOCK, KEEP_DATE, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
-	ITEM_SET, CLOSED, ALL, STARTED, OVER,
+	ITEM_SET, CLOSED, ALL, BUTTONS, STARTED, OVER,
 };
 
 static bool copyIn(struct Palm* palm, uint32_t to, const struct PalmItem* item) {
@@ -258,12 +260,22 @@ static void advance(struct Palm* palm) {
 			CALL_(DmCloseDatabase, "l", l->database);
 			return;
 		case ALL:
-			l->step = STARTED;
+			l->step = BUTTONS;
+			l->item = 0;
 			if (!l->start) {
 				l->step = OVER;
 				CALL_(SysReset, "", 0);
 				return;
 			}
+			break;
+		case BUTTONS:
+			// Under a game a pad's buttons are the game's. One it has no use for would start the date book, say, and
+			// the game would be gone: here it starts nothing.
+			if (files->program >= 0 && l->item < 4) {
+				CALL_(PrefSetPreference, "bl", BUTTON_PREFERENCE + l->item++, NO_PROGRAM);
+				return;
+			}
+			l->step = STARTED;
 			if (files->program >= 0 && l->ids[files->program]) {
 				CALL_(SysUIAppSwitch, "wlwl", 0, l->ids[files->program], 0, 0);
 				return;

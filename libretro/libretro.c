@@ -322,24 +322,29 @@ static void addData(struct PalmFiles* files, const char* path) {
 	if (!slash) {
 		return;
 	}
-	char other[4096];
+	char other[4096], best[512] = "";
 	snprintf(other, sizeof(other), "%.*s", (int) (slash - path), path);
 	DIR* const folder = opendir(*other ? other : "/");
 	for (const struct dirent* e; folder && (e = readdir(folder));) {
-		if (belongs(e->d_name, slash + 1) && snprintf(other, sizeof(other), "%.*s/%s", (int) (slash - path), path, e->d_name) < (int) sizeof(other)) {
-			size_t size = 0;
-			uint8_t* const data = arqReadFile(other, &size);
-			if (data) {
-				palmFilesAdd(files, data, size);
-				if (logger) {
-					logger(RETRO_LOG_INFO, "arqPALM: with %s\n", e->d_name);
-				}
-			}
-			free(data);
+		// Of several the one with the most tags in common, which is the longest
+		size_t const length = strlen(e->d_name), before = strlen(best);
+		if (belongs(e->d_name, slash + 1) && length < sizeof(best) && (length > before || (length == before && strcmp(e->d_name, best) < 0))) {
+			memcpy(best, e->d_name, length + 1);
 		}
 	}
 	if (folder) {
 		closedir(folder);
+	}
+	if (*best && snprintf(other, sizeof(other), "%.*s/%s", (int) (slash - path), path, best) < (int) sizeof(other)) {
+		size_t size = 0;
+		uint8_t* const data = arqReadFile(other, &size);
+		if (data) {
+			palmFilesAdd(files, data, size);
+			if (logger) {
+				logger(RETRO_LOG_INFO, "arqPALM: with %s\n", best);
+			}
+		}
+		free(data);
 	}
 }
 
