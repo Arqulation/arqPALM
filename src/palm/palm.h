@@ -86,6 +86,8 @@ void palmPower(struct Palm* palm);
 // The reset button on its back: the memory stays
 void palmReset(struct Palm* palm);
 void palmRunFrame(struct Palm* palm);
+// The printed strip under the screen, PALM_SILK lines (strip.c)
+void palmDrawStrip(uint32_t* strip);
 
 size_t palmStateSize(const struct Palm* palm);
 void palmSaveState(const struct Palm* palm, uint8_t* out);

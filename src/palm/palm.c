@@ -252,6 +252,7 @@ void palmPower(struct Palm* palm) {
 	palm->board = (struct DbBoard) { palm, pins, driven, touchExchange, cardExchange, mapped, ticked };
 	resetChips(palm, true);
 	palmCpuPower(palm);
+	palmDrawStrip(palm->picture + PALM_WIDTH * PALM_HEIGHT);
 }
 
 void palmReset(struct Palm* palm) {
@@ -260,7 +261,6 @@ void palmReset(struct Palm* palm) {
 }
 
 static void draw(struct Palm* palm) {
-	memset(palm->picture, 0, sizeof(palm->picture));
 	if (hasColour(palm)) {
 		s1dDraw(&palm->m.lcd, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
 	}

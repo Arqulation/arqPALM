@@ -9,19 +9,19 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [x] System ROMs found by their contents, whole or without the boot program before the system
 - [x] Save states, the runner, the libretro core and the app
 - [ ] The DragonBall VZ, each part against its manual
-  - [ ] The PLL and the system clock, sleeping and waking
-  - [ ] Chip selects: where memory, the ROM and the screen chip answer, and their wait states
-  - [ ] The interrupt controller, and the ports with their interrupts
-  - [ ] The two timers and the watchdog
+  - [x] The PLL and the system clock, sleeping and waking
+  - [x] Chip selects: where memory, the ROM and the screen chip answer, and their wait states
+  - [x] The interrupt controller, and the ports with their interrupts
+  - [x] The two timers and the watchdog
   - [ ] The real-time clock and its alarms
   - [ ] Both SPIs, both UARTs with nothing plugged in
-  - [ ] PWM sound
+  - [x] PWM sound
 - [ ] The m515's colour screen chip and its backlight
-- [ ] The digitiser, with the screen's own calibration
-- [ ] The buttons
-- [ ] The printed strip under the screen: writing area and four buttons, drawn by us, with an option to hide it
-- [ ] The system tick measured against the clock, before any tuning for speed
-- [ ] The m505 on the same machine. Its usual ROM file is called `palmos40-en-m500.rom`, but the system in it works the
+- [x] The digitiser, with the screen's own calibration
+- [x] The buttons
+- [x] The printed strip under the screen: writing area and four buttons, drawn by us, with an option to hide it
+- [x] The system tick measured against the clock, before any tuning for speed
+- [x] The m505 on the same machine. Its usual ROM file is called `palmos40-en-m500.rom`, but the system in it works the
       colour chip, so it is not the grey m500's
 
 ## 2. Games
