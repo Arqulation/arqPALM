@@ -40,6 +40,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The printed strip under the screen, with the writing area and its four buttons. Off gives the picture's "
 		"room to the screen.",
 		NULL, "video", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_palm_sideways", "Left and Right", NULL,
+		"A Palm has no buttons for left and right: games use two of the four round its Up and Down. Most take the first two.",
+		NULL, "input", { { "first", "Date Book, Address Book" }, { "outer", "Date Book, Memo Pad" }, { "disabled", "Off" }, { NULL, NULL } }, "first" },
 	{ "arq_palm_stick_speed", "Stylus Speed", NULL,
 		"How fast the left stick moves the stylus. R puts it down on the screen.",
 		NULL, "input", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
@@ -49,19 +52,23 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The handheld." },
 	{ "video", "Video", "The screen." },
-	{ "input", "Input", "The stylus." },
+	{ "input", "Input", "The buttons and the stylus." },
 	{ NULL, NULL, NULL },
 };
 static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
 static bool strip = true;
 static int stylusSpeed = 100;
+static uint8_t leftButton, rightButton;
 
 static unsigned pictureHeight(void) { return strip ? PALM_HEIGHT + PALM_SILK : PALM_HEIGHT; }
 
 static void readOptions(void) {
 	optionsRefresh(environ_cb);
 	strip = !optionIs(environ_cb, "arq_palm_strip", "disabled");
+	bool const outer = optionIs(environ_cb, "arq_palm_sideways", "outer"), off = optionIs(environ_cb, "arq_palm_sideways", "disabled");
+	leftButton = off ? 0 : PALM_APP1;
+	rightButton = off ? 0 : outer ? PALM_APP4 : PALM_APP2;
 	const char* const speed = optionValue(environ_cb, "arq_palm_stick_speed");
 	stylusSpeed = speed && atoi(speed) > 0 ? atoi(speed) : 100;
 }
@@ -88,11 +95,13 @@ static struct Stylus {
 enum { SHOWN_FRAMES = 180 };
 
 static void giveDescriptors(void) {
-	static struct retro_input_descriptor d[BUTTONS + 4];
+	static struct retro_input_descriptor d[BUTTONS + 6];
 	unsigned n = 0;
 	for (int i = 0; i < BUTTONS; i++) {
 		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
 	}
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" };
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "Stylus Down" };
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stylus X" };
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stylus Y" };
@@ -114,6 +123,8 @@ static void readInput(void) {
 	for (int i = 0; i < BUTTONS; i++) {
 		palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
 	}
+	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT) ? leftButton : 0;
+	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? rightButton : 0;
 	int const width = PALM_WIDTH, height = (int) pictureHeight();
 	// A finger or a pen on the picture itself
 	if (input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {

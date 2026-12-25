@@ -237,19 +237,6 @@ int main(int argc, char** argv) {
 		palmCpuShow();
 		showCalls();
 	}
-	if (getenv("KEEP")) {
-		static struct PalmKeep keep;
-		size_t kept = 0;
-		palmLeave(&palm);
-		palmKeepAll(&keep, &palm);
-		uint8_t* const memory = palmKeepFile(&keep, &palm, 1000, &kept);
-		if (memory && (f = fopen(getenv("KEEP"), "wb"))) {
-			fwrite(memory, 1, kept, f);
-			fclose(f);
-		}
-		free(memory);
-		palmKeepFree(&keep);
-	}
 	uint32_t const ramSize = palmModels[palm.model].ramSize;
 	if (getenv("DUMP") && (f = fopen(getenv("DUMP"), "wb"))) {
 		fwrite(palm.ram, 1, ramSize, f);
@@ -265,6 +252,19 @@ int main(int argc, char** argv) {
 			fwrite(rgb, 1, 3, f);
 		}
 		fclose(f);
+	}
+	if (getenv("KEEP")) {
+		static struct PalmKeep keep;
+		size_t kept = 0;
+		palmLeave(&palm);
+		palmKeepAll(&keep, &palm);
+		uint8_t* const memory = palmKeepFile(&keep, &palm, 1000, &kept);
+		if (memory && (f = fopen(getenv("KEEP"), "wb"))) {
+			fwrite(memory, 1, kept, f);
+			fclose(f);
+		}
+		free(memory);
+		palmKeepFree(&keep);
 	}
 	free(state);
 	return 0;
