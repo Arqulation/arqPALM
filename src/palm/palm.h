@@ -61,6 +61,7 @@ struct PalmState {
 	struct PalmTouch touch;
 	struct PalmInput input;
 	uint32_t frameEnd;     // the crystal's tick a frame ends at
+	uint32_t handleEvent;  // the system's SysHandleEvent, once a game is in and its events are looked at first (loader.c)
 	int32_t hum;           // the sound's average, which a speaker doesn't give
 };
 

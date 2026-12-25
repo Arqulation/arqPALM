@@ -36,7 +36,7 @@ static uint32_t seenBefore[1 << 16];
 static long callsLeft;
 static uint32_t lastCall;
 
-enum { CALLS_STUB = 0xd0 };   // among the vectors the 68000 keeps for later
+enum { CALLS_STUB = 0xd0, NOTHING = PALM_WINDOW + PALM_WINDOW_SIZE };   // the first is among the vectors the 68000 keeps for later
 
 static uint16_t ramWord(uint32_t at) { return (uint16_t) palmRead(&palm, at, true, true); }
 
@@ -61,14 +61,14 @@ static void called(void) {
 // The vector of trap #15 leads over a few words that read an address nothing answers, which is told
 static void watchCalls(void) {
 	uint8_t* const v = palm.ram + 15 * 4 + 0x80;
-	uint8_t const stub[8] = { 0x4a, 0x79, PALM_WINDOW >> 24, (PALM_WINDOW >> 16) & 0xff, 0, 0, 0x4e, 0xf9 };
+	uint8_t const stub[8] = { 0x4a, 0x79, NOTHING >> 24, (NOTHING >> 16) & 0xff, (NOTHING >> 8) & 0xff, NOTHING & 0xff, 0x4e, 0xf9 };
 	memcpy(palm.ram + CALLS_STUB, stub, 8);
 	memcpy(palm.ram + CALLS_STUB + 8, v, 4);
 	memcpy(v, (uint8_t[4]) { 0, 0, 0, CALLS_STUB }, 4);
 }
 
 static void seen(uint32_t address, uint16_t data, bool upper, bool lower, bool write) {
-	if (address == PALM_WINDOW) {
+	if (address == NOTHING) {
 		called();
 		return;
 	}

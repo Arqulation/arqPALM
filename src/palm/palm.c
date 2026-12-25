@@ -82,7 +82,7 @@ static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FR
 
 static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 	uint16_t data = 0;
-	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && palm->loader) {
+	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && (palm->loader || palm->m.handleEvent)) {
 		return palmWindowRead(palm, address);
 	}
 	if (address >= REGISTERS) {
@@ -286,7 +286,7 @@ void palmRunFrame(struct Palm* palm) {
 
 // --- States: a header, the machine, the processor and the memory the model has
 
-enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 2, HEADER = 3 * sizeof(uint32_t) };
+enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 3, HEADER = 3 * sizeof(uint32_t) };
 
 size_t palmStateSize(const struct Palm* palm) {
 	return HEADER + sizeof(palm->m) + palmCpuStateSize() + palmModels[palm->model].ramSize;

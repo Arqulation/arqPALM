@@ -26,11 +26,11 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 
 ## 2. Games
 
-- [ ] .prc and .pdb files, and .zip files of them, put into the running system through its own database calls
-- [ ] The game started by itself
-- [ ] Memory kept beside the game, never in the ROM or the game's file
+- [x] .prc and .pdb files, and .zip files of them, put into the running system through its own database calls
+- [x] The game started by itself, with its data from a second file beside it
+- [x] Memory kept in the save folder, never in the ROM or the game's file, and the clock going on meanwhile
 - [ ] Test programs of our own for the timers, sound and screen modes
-- [ ] The app buttons and the stylus set for games: which pad button presses what
+- [x] The app buttons and the stylus set for games: which pad button presses what
 - [ ] Every game to hand starts and answers input, at full speed on the slowest handheld. A recompiler only if
       measuring there says it's needed
 
