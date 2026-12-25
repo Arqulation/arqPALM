@@ -16,6 +16,8 @@
 //   GAME=file   a .prc, a .pdb or a .zip of them, put in and started before the first frame
 //   DATA=file   another file of the same game
 //   TIME=n      what its clock is set to with a game: seconds since the start of 1904
+//   CALLS=n     the first n calls the program itself makes of the system: the tick, the call, where from, and the words
+//               on the stack (from frame CALLSFROM on; a run of the same call from the same place once)
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
 #include "palm/palm.h"
 
@@ -28,7 +30,45 @@ static struct Palm palm;
 static long seenLeft;
 static uint32_t seenBefore[1 << 16];
 
+static long callsLeft;
+static uint32_t lastCall;
+
+enum { CALLS_STUB = 0xd0 };   // among the vectors the 68000 keeps for later
+
+static uint16_t ramWord(uint32_t at) { return (uint16_t) palmRead(&palm, at, true, true); }
+
+static void called(void) {
+	uint32_t const sp = palmCpuStack(), from = (uint32_t) ramWord(sp + 2) << 16 | ramWord(sp + 4);
+	if (from >= palmModels[palm.model].ramSize || callsLeft <= 0) {
+		return;
+	}
+	uint16_t const number = ramWord(from);
+	if ((from ^ (uint32_t) number << 12) == lastCall) {
+		return;
+	}
+	lastCall = from ^ (uint32_t) number << 12;
+	callsLeft--;
+	printf("%llu call %04x from %06x:", (unsigned long long) palm.m.db.tick, number, (unsigned) from - 2);
+	for (int i = 0; i < 10; i++) {
+		printf(" %04x", ramWord(sp + 6 + 2 * (uint32_t) i));
+	}
+	putchar('\n');
+}
+
+// The vector of trap #15 leads over a few words that read an address nothing answers, which is told
+static void watchCalls(void) {
+	uint8_t* const v = palm.ram + 15 * 4 + 0x80;
+	uint8_t const stub[8] = { 0x4a, 0x79, PALM_WINDOW >> 24, (PALM_WINDOW >> 16) & 0xff, 0, 0, 0x4e, 0xf9 };
+	memcpy(palm.ram + CALLS_STUB, stub, 8);
+	memcpy(palm.ram + CALLS_STUB + 8, v, 4);
+	memcpy(v, (uint8_t[4]) { 0, 0, 0, CALLS_STUB }, 4);
+}
+
 static void seen(uint32_t address, uint16_t data, bool upper, bool lower, bool write) {
+	if (address == PALM_WINDOW) {
+		called();
+		return;
+	}
 	// (Each once: the same place doing the same again is a loop)
 	uint32_t const what = (palmCpuPc() * 31 + address) * 0x9e3779b1u ^ data * 0x85ebca6bu ^ write;
 	if (seenLeft <= 0 || seenBefore[what >> 16] == what) {
@@ -158,6 +198,11 @@ int main(int argc, char** argv) {
 	for (int frame = 0; frame < frames; frame++) {
 		giveInput(getenv("INPUT"), frame);
 		if (seenLeft > 0 && frame == (getenv("SEENFROM") ? atoi(getenv("SEENFROM")) : 0)) {
+			palm.seen = seen;
+		}
+		if (getenv("CALLS") && frame == (getenv("CALLSFROM") ? atoi(getenv("CALLSFROM")) : 0)) {
+			callsLeft = atol(getenv("CALLS"));
+			watchCalls();
 			palm.seen = seen;
 		}
 		if (getenv("STATES") && frame % 10 == 9) {
