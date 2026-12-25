@@ -50,6 +50,8 @@ struct PalmRom {
 	uint32_t crc;       // CRC-32, without the blank flash (FF) a dump may end with
 	enum PalmModelId model;
 	uint8_t version;    // which of the model's: memory and states go with the ROM they were made with
+	uint8_t os;         // its Palm OS, 41 for 4.1
+	char language[3];   // "en", "de", "fr", "es", "ja" or "zh"
 	const char* file;   // what it is usually called
 	bool plain;         // it starts with plain numbers for the digitiser, not ones measured for it
 };

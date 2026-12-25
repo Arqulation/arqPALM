@@ -38,6 +38,16 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "m515", "Palm m515" }, { "m505", "Palm m505" }, { "vx", "Palm Vx" }, { "v", "Palm V" }, { "m100", "Palm m100" },
 			{ "m130", "Palm m130" }, { "iiic", "Palm IIIc" }, { "visor", "Handspring Visor" }, { "iii", "Palm III" },
 			{ "professional", "PalmPilot Professional" }, { "personal", "PalmPilot Personal" }, { "pilot", "Pilot 1000 and 5000" }, { NULL, NULL } }, "m515" },
+	{ "arq_palm_os", "Palm OS Version", NULL,
+		"Which system to start when the system folder has several for the machine. Each keeps its own memory. Automatic takes the usual one. "
+		"Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Automatic" }, { "41", "4.1" }, { "40", "4.0" }, { "35", "3.5" }, { "33", "3.3" }, { "31", "3.1" }, { "30", "3.0" },
+			{ NULL, NULL } }, "auto" },
+	{ "arq_palm_language", "System Language", NULL,
+		"The language of the system, for the machines whose ROMs come in several: text a game has the system draw needs the game's own. "
+		"Automatic takes the usual one. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Automatic" }, { "en", "English" }, { "de", "German" }, { "fr", "French" }, { "es", "Spanish" },
+			{ "ja", "Japanese" }, { "zh", "Chinese" }, { NULL, NULL } }, "auto" },
 	{ "arq_palm_strip", "Handwriting Area", NULL,
 		"The printed strip under the screen, with the writing area and its four buttons. Off gives the picture's "
 		"room to the screen.",
@@ -238,7 +248,14 @@ void retro_run(void) {
 
 // --- The system ROM, by its contents whatever the file is called
 
-static bool useRom(const char* path, enum PalmModelId wanted) {
+// Whether a ROM is one the options ask for
+static bool asked(const struct PalmRom* rom) {
+	const char* const os = optionValue(environ_cb, "arq_palm_os");
+	const char* const language = optionValue(environ_cb, "arq_palm_language");
+	return (!os || !strcmp(os, "auto") || atoi(os) == rom->os) && (!language || !strcmp(language, "auto") || !strcmp(language, rom->language));
+}
+
+static bool useRom(const char* path, enum PalmModelId wanted, bool any) {
 	struct stat about;
 	if (stat(path, &about) || !S_ISREG(about.st_mode) || about.st_size > PALM_ROM_SIZE || about.st_size < 0x8000) {
 		return false;
@@ -247,7 +264,7 @@ static bool useRom(const char* path, enum PalmModelId wanted) {
 	uint8_t* const data = arqReadFile(path, &size);
 	// (Its card header's signature first, which spares hashing every other file)
 	int const known = data && size > 12 && !memcmp(data + 8, "\xfe\xed\xbe\xef", 4) ? palmRomFind(data, size) : -1;
-	bool const good = known >= 0 && palmRoms[known].model == wanted && palmSetRom(&palm, data, size);
+	bool const good = known >= 0 && palmRoms[known].model == wanted && (any || asked(&palmRoms[known])) && palmSetRom(&palm, data, size);
 	free(data);
 	if (good && logger) {
 		logger(RETRO_LOG_INFO, "arqPALM: system ROM %s\n", path);
@@ -255,8 +272,9 @@ static bool useRom(const char* path, enum PalmModelId wanted) {
 	return good;
 }
 
-// In the system folder or its "palm" folder: by the usual names first, then whatever else is there
-static bool findRom(enum PalmModelId wanted) {
+// In the system folder or its "palm" folder: by the usual names first, then whatever else is there. Those the options
+// ask for, or any of the machine's.
+static bool findRom(enum PalmModelId wanted, bool any) {
 	const char* folder = NULL;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
 		return false;
@@ -264,9 +282,9 @@ static bool findRom(enum PalmModelId wanted) {
 	static const char* const within[] = { "", "/palm" };
 	char path[4096];
 	for (int i = 0; i < PALM_ROMS; i++) {
-		for (int w = 0; w < 2 && palmRoms[i].model == wanted; w++) {
+		for (int w = 0; w < 2 && palmRoms[i].model == wanted && (any || asked(&palmRoms[i])); w++) {
 			int const length = snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], palmRoms[i].file);
-			if (length < (int) sizeof(path) && useRom(path, wanted)) {
+			if (length < (int) sizeof(path) && useRom(path, wanted, any)) {
 				return true;
 			}
 		}
@@ -277,7 +295,7 @@ static bool findRom(enum PalmModelId wanted) {
 		DIR* const files = opendir(path);
 		for (const struct dirent* e; files && !found && (e = readdir(files));) {
 			int const length = snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], e->d_name);
-			found = length < (int) sizeof(path) && useRom(path, wanted);
+			found = length < (int) sizeof(path) && useRom(path, wanted, any);
 		}
 		if (files) {
 			closedir(files);
@@ -439,7 +457,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 			wanted = (enum PalmModelId) i;
 		}
 	}
-	if (!findRom(wanted)) {
+	bool const asIs = findRom(wanted, false);
+	if (!asIs && findRom(wanted, true)) {
+		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM of that version and language isn't in the system folder: another one starts",
+			palmModels[wanted].name);
+	} else if (!asIs) {
 		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM (%s) isn't in the system folder", palmModels[wanted].name, usualRom(wanted));
 		return false;
 	}

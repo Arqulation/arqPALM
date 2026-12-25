@@ -43,7 +43,7 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [x] The IIIc's colour screen chip
 - [x] The m130's colour screen chip and its drawing engine, worked out from its system for want of a document
 - [ ] The m500 and IIIe (no ROM of either yet)
-- [ ] A choice when there are several ROMs for one machine, such as the Japanese Palm V's
+- [x] A choice when there are several ROMs for one machine, such as the Japanese Palm V's
 - [ ] The machine a game needs, by what it asks of the system
 
 ## 4. ARM machines with Palm OS 5

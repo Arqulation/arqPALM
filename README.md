@@ -39,6 +39,9 @@ matter; `palmos41-en-m515.rom` is the usual one for the m515 and `palmos40-en-m5
 the m505. Other dumps known are the whole flash of both, with Palm OS 4.1 for the m515 and 4.0 or 4.1 for the m505;
 memory saved with one ROM isn't used with another. A dump of the system without the 64 KB before it is fine.
 
+When a machine has several, the options Palm OS Version and System Language pick one, such as the Palm V's Japanese
+system, which text in Japanese games needs. Each keeps a memory of its own.
+
 The other machines' ROMs are known by the names MAME has them under; when one is missing, the message names it. The
 IIIc's early 3.5 ROM isn't enough by itself: it lacks the boot program that a real one has before it.
 
