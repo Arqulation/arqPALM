@@ -11,6 +11,8 @@
 //   DUMP=file   the memory, at the end
 //   INPUT="300+b4 310-b4 400+p80,90 420-p"  buttons (their bits, in hexadecimal) and the stylus, pressed and let go,
 //               and at which frame
+//   PEEK="253,1 *16c+a,18"  memory to print after each frame that changed it: address,bytes, or an offset from the
+//               address held at *address (all in hexadecimal); up to eight
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
 #include "palm/palm.h"
 
@@ -63,6 +65,37 @@ static void giveInput(const char* p, int frame) {
 	}
 }
 
+static uint8_t ramByte(uint32_t address) {
+	return address < palmModels[palm.model].ramSize ? palmRead(&palm, address & ~1u, true, true) >> (address & 1 ? 0 : 8) & 0xff : 0;
+}
+
+static void peek(const char* p, int frame) {
+	static uint32_t before[8];
+	for (int n = 0, used; n < 8 && p && *p; n++) {
+		unsigned at, offset = 0, bytes;
+		bool const pointer = *p == '*';
+		if ((pointer ? sscanf(p, "*%x+%x,%x %n", &at, &offset, &bytes, &used) != 3 : sscanf(p, "%x,%x %n", &at, &bytes, &used) != 2)) {
+			return;
+		}
+		p += used;
+		if (pointer) {
+			at = ((uint32_t) ramByte(at) << 24 | (uint32_t) ramByte(at + 1) << 16 | (uint32_t) ramByte(at + 2) << 8 | ramByte(at + 3)) + offset;
+		}
+		uint32_t sum = 1;
+		for (unsigned i = 0; i < bytes; i++) {
+			sum = sum * 0x01000193u ^ ramByte(at + i);
+		}
+		if (sum != before[n]) {
+			before[n] = sum;
+			printf("%d: %06x", frame, at);
+			for (unsigned i = 0; i < bytes; i++) {
+				printf("%s%02x", i & 1 ? "" : " ", ramByte(at + i));
+			}
+			putchar('\n');
+		}
+	}
+}
+
 int main(int argc, char** argv) {
 	if (argc < 3) {
 		fprintf(stderr, "palmrun <system ROM> <frames> [picture.ppm]\n");
@@ -100,6 +133,7 @@ int main(int argc, char** argv) {
 			}
 		}
 		palmRunFrame(&palm);
+		peek(getenv("PEEK"), frame);
 		last = crc32(crc32(0, NULL, 0), (const Bytef*) palm.picture, sizeof(palm.picture));
 		pictures = crc32(pictures, (const Bytef*) &last, sizeof(last));
 		sound = crc32(sound, (const Bytef*) palm.samples, sizeof(palm.samples));

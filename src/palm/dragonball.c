@@ -178,17 +178,22 @@ uint8_t dbVector(const struct DbState* s) { return s->vectorSet ? (uint8_t) ((s-
 
 // --- The ports
 
-uint8_t dbOutputs(const struct DbState* s, enum DbPort port) {
+// The pins a port drives: its outputs, where they are the port's and not another part's (the direction says nothing
+// about those: the m515 leaves its pen interrupt's an output)
+static uint8_t drives(const struct DbState* s, enum DbPort port) {
 	const uint8_t* const p = s->r + PORTS + 8 * port;
 	uint8_t const select = port == DB_PORT_A ? 0xff : port == DB_PORT_D ? p[SEL] | 0x0f : p[SEL];
-	return (uint8_t) (p[DATA] | ~(p[DIR] & select));
+	return p[DIR] & select;
+}
+
+uint8_t dbOutputs(const struct DbState* s, enum DbPort port) {
+	return (uint8_t) (s->r[PORTS + 8 * port + DATA] | ~drives(s, port));
 }
 
 // Every pin of a port: the chip's where it drives, else the board's
 static uint8_t portPins(const struct DbState* s, const struct DbBoard* board, enum DbPort port) {
-	const uint8_t* const p = s->r + PORTS + 8 * port;
-	uint8_t const board8 = board->pins(board->context, port);
-	return (uint8_t) ((p[DATA] & p[DIR]) | (board8 & ~p[DIR]));
+	uint8_t const driven = drives(s, port);
+	return (uint8_t) ((s->r[PORTS + 8 * port + DATA] & driven) | (board->pins(board->context, port) & ~driven));
 }
 
 void dbPins(struct DbState* s, const struct DbBoard* board) {
@@ -452,6 +457,7 @@ static void spi2Start(struct DbState* s, const struct DbBoard* board) {
 	unsigned const bits = (control & 15) + 1u;
 	s->spi2In = board->spi2(board->context, get(s, SPIDATA2), bits);
 	s->spi2At = s->clock + bits * (4ull << (control >> 13));
+	dbPins(s, board);   // (a touch chip lets go of its interrupt as it converts)
 }
 
 static void spi1Start(struct DbState* s, const struct DbBoard* board) {

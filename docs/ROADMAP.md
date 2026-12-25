@@ -42,4 +42,6 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 
 ## 4. ARM machines with Palm OS 5
 
-Not decided. It would need another processor, other hardware and its own ROMs.
+After the older machines run their games well, not before. Two machines: the Tungsten T3 and the Zodiac, on the ARM
+cores arqGBA and arqNDS have. Until then the only thing asked of the first three stages is that a second processor can
+be added beside the 68000. Palm OS 6 is not planned.
