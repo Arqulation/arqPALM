@@ -36,10 +36,13 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 
 ## 3. The older machines
 
-- [ ] The DragonBall EZ: the m100, IIIc, IIIe, Vx and their like
-- [ ] The first DragonBall: the Pilots, the PalmPilots, the III and V
-- [ ] The DragonBall's own screen controller, for the grey screens: the m500 (no ROM of it yet) and all the older
-      ones; and Palm OS 1 to 4
+- [x] The DragonBall EZ: the V, Vx, m100, IIIc and Visor
+- [x] The first DragonBall: the Pilots, the PalmPilots and the III
+- [x] The DragonBall's own screen controller, for the grey screens, and Palm OS 1 to 4
+- [x] The IIIc's colour screen chip
+- [x] The m130's colour screen chip and its drawing engine, worked out from its system for want of a document
+- [ ] The m500 and IIIe (no ROM of either yet)
+- [ ] A choice when there are several ROMs for one machine, such as the Japanese Palm V's
 - [ ] The machine a game needs, by what it asks of the system
 
 ## 4. ARM machines with Palm OS 5

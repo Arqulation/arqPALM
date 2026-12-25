@@ -1,15 +1,19 @@
 # arqPALM
 
 An emulator of Palm OS handhelds, for ARM and x86 handhelds and desktops: a libretro core and a standalone app.
-It runs a Palm m515 and an m505 with their own system, puts a game in and starts it. The older machines are next
-(`docs/ROADMAP.md`).
+It runs twelve machines with their own system, puts a game in and starts it:
+
+- in colour: Palm m515, m505, m130 and IIIc;
+- in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000.
+
+The m515 runs the most. `docs/ROADMAP.md` has what is left.
 
 ## Games
 
 A game is a `.prc`, or a `.zip` with it and its `.pdb` files. It goes into the running system through the system's own
 calls and starts by itself. When its data is in a second zip beside it, "Name (USA) (Data).zip" for "Name (USA)
 (LoRes).zip", that is found and put in too. Games made for Palm OS 5 say that they need it: these machines have Palm
-OS 4.
+OS 1 to 4. An older system turns many games away: the III has 3.0 or 3.3, and quite a few ask for 3.5.
 
 A Palm's memory is its disk, and a battery keeps it. Here it is a file in the save folder, named after the game and the
 machine (`Name.m515.ram`): scores, settings and registrations are in it, and the clock goes on while it is off. The
@@ -34,6 +38,9 @@ It needs the machine's system ROM in the system folder, or in a folder named `pa
 matter; `palmos41-en-m515.rom` is the usual one for the m515 and `palmos40-en-m500.rom`, whatever its name says, for
 the m505. Other dumps known are the whole flash of both, with Palm OS 4.1 for the m515 and 4.0 or 4.1 for the m505;
 memory saved with one ROM isn't used with another. A dump of the system without the 64 KB before it is fine.
+
+The other machines' ROMs are known by the names MAME has them under; when one is missing, the message names it. The
+IIIc's early 3.5 ROM isn't enough by itself: it lacks the boot program that a real one has before it.
 
 ## Building
 

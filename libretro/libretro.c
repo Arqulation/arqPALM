@@ -33,8 +33,8 @@ static void writeKeep(void);
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_palm_model", "Machine", NULL,
-		"Both have the same colour screen; the m515 has twice the memory and a newer system. Each needs its own system ROM. Applies when a game "
-		"is loaded.",
+		"The m515, m505, m130 and IIIc have colour screens, the others grey ones. The newer the system, the more games run: the first Pilots "
+		"take few. Each needs its own system ROM, and keeps its own memory. Applies when a game is loaded.",
 		NULL, "system", { { "m515", "Palm m515" }, { "m505", "Palm m505" }, { "vx", "Palm Vx" }, { "v", "Palm V" }, { "m100", "Palm m100" },
 			{ "m130", "Palm m130" }, { "iiic", "Palm IIIc" }, { "visor", "Handspring Visor" }, { "iii", "Palm III" },
 			{ "professional", "PalmPilot Professional" }, { "personal", "PalmPilot Personal" }, { "pilot", "Pilot 1000 and 5000" }, { NULL, NULL } }, "m515" },
