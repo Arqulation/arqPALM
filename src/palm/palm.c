@@ -9,12 +9,20 @@
 #include <string.h>
 
 const struct PalmModel palmModels[PALM_MODELS] = {
-	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 0xa2b895d5 },
-	// (Its usual file is called an m500's, but the system in it works a colour screen, which the m500 hasn't)
-	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 0x9261a5aa },
+	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000 },
+	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000 },
 };
 
-int palmRomModel(const uint8_t* data, size_t size) {
+const struct PalmRom palmRoms[PALM_ROMS] = {
+	{ 0xa2b895d5, PALM_M515, 0, "palmos41-en-m515.rom" },
+	{ 0xb294a6ae, PALM_M515, 1, "palmos41-en-m515.rom" },
+	// (Called an m500's, but it is the first part of the m505's, and works a colour screen, which the m500 hasn't)
+	{ 0x9261a5aa, PALM_M505, 0, "palmos40-en-m500.rom" },
+	{ 0x822a4679, PALM_M505, 1, "palmos40-en-m505.rom" },
+	{ 0xd248202a, PALM_M505, 2, "palmos41-en-m505.rom" },
+};
+
+int palmRomFind(const uint8_t* data, size_t size) {
 	if (size > PALM_ROM_SIZE) {
 		return -1;
 	}
@@ -22,8 +30,8 @@ int palmRomModel(const uint8_t* data, size_t size) {
 		size--;
 	}
 	uint32_t const crc = arqCrc32(data, size);
-	for (int i = 0; i < PALM_MODELS; i++) {
-		if (palmModels[i].crc == crc) {
+	for (int i = 0; i < PALM_ROMS; i++) {
+		if (palmRoms[i].crc == crc) {
 			return i;
 		}
 	}
@@ -44,13 +52,14 @@ static bool systemAlone(const uint8_t* data, size_t size, uint32_t rom) {
 }
 
 bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size) {
-	int const model = palmRomModel(data, size);
-	if (model < 0) {
+	int const known = palmRomFind(data, size);
+	if (known < 0) {
 		return false;
 	}
-	palm->model = (enum PalmModelId) model;
+	palm->model = palmRoms[known].model;
+	palm->version = palmRoms[known].version;
 	memset(palm->rom, 0xff, sizeof(palm->rom));
-	palm->romStart = systemAlone(data, size, palmModels[model].rom) ? SYSTEM_START : 0;
+	palm->romStart = systemAlone(data, size, palmModels[palm->model].rom) ? SYSTEM_START : 0;
 	if (size > PALM_ROM_SIZE - palm->romStart) {
 		size = PALM_ROM_SIZE - palm->romStart;
 	}
@@ -293,7 +302,7 @@ size_t palmStateSize(const struct Palm* palm) {
 }
 
 void palmSaveState(const struct Palm* palm, uint8_t* out) {
-	uint32_t const header[3] = { STATE_MAGIC, STATE_VERSION, palm->model };
+	uint32_t const header[3] = { STATE_MAGIC, STATE_VERSION, palm->model | (uint32_t) palm->version << 8 };
 	memcpy(out, header, HEADER);
 	out += HEADER;
 	memcpy(out, &palm->m, sizeof(palm->m));
@@ -308,7 +317,7 @@ bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 		return false;
 	}
 	memcpy(header, in, HEADER);
-	if (header[0] != STATE_MAGIC || header[1] != STATE_VERSION || header[2] != palm->model) {
+	if (header[0] != STATE_MAGIC || header[1] != STATE_VERSION || header[2] != (palm->model | (uint32_t) palm->version << 8)) {
 		return false;
 	}
 	in += HEADER;

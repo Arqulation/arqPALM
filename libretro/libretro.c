@@ -244,8 +244,8 @@ static bool useRom(const char* path, enum PalmModelId wanted) {
 	size_t size = 0;
 	uint8_t* const data = arqReadFile(path, &size);
 	// (Its card header's signature first, which spares hashing every other file)
-	bool const good = data && size > 12 && !memcmp(data + 8, "\xfe\xed\xbe\xef", 4) && palmRomModel(data, size) == (int) wanted &&
-		palmSetRom(&palm, data, size);
+	int const known = data && size > 12 && !memcmp(data + 8, "\xfe\xed\xbe\xef", 4) ? palmRomFind(data, size) : -1;
+	bool const good = known >= 0 && palmRoms[known].model == wanted && palmSetRom(&palm, data, size);
 	free(data);
 	if (good && logger) {
 		logger(RETRO_LOG_INFO, "arqPALM: system ROM %s\n", path);
@@ -253,32 +253,43 @@ static bool useRom(const char* path, enum PalmModelId wanted) {
 	return good;
 }
 
-// What each is usually called: looked for first, and named when it isn't there
-static const char* const romNames[PALM_MODELS] = {
-	[PALM_M515] = "palmos41-en-m515.rom",
-	[PALM_M505] = "palmos40-en-m500.rom",
-};
-
+// In the system folder or its "palm" folder: by the usual names first, then whatever else is there
 static bool findRom(enum PalmModelId wanted) {
 	const char* folder = NULL;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
 		return false;
 	}
+	static const char* const within[] = { "", "/palm" };
 	char path[4096];
-	snprintf(path, sizeof(path), "%s/%s", folder, romNames[wanted]);
-	if (useRom(path, wanted)) {
-		return true;
+	for (int i = 0; i < PALM_ROMS; i++) {
+		for (int w = 0; w < 2 && palmRoms[i].model == wanted; w++) {
+			int const length = snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], palmRoms[i].file);
+			if (length < (int) sizeof(path) && useRom(path, wanted)) {
+				return true;
+			}
+		}
 	}
-	DIR* const files = opendir(folder);
 	bool found = false;
-	for (const struct dirent* e; files && !found && (e = readdir(files));) {
-		int const length = snprintf(path, sizeof(path), "%s/%s", folder, e->d_name);
-		found = length < (int) sizeof(path) && useRom(path, wanted);
-	}
-	if (files) {
-		closedir(files);
+	for (int w = 0; w < 2 && !found; w++) {
+		snprintf(path, sizeof(path), "%s%s", folder, within[w]);
+		DIR* const files = opendir(path);
+		for (const struct dirent* e; files && !found && (e = readdir(files));) {
+			int const length = snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], e->d_name);
+			found = length < (int) sizeof(path) && useRom(path, wanted);
+		}
+		if (files) {
+			closedir(files);
+		}
 	}
 	return found;
+}
+
+static const char* usualRom(enum PalmModelId model) {
+	int i = 0;
+	while (i < PALM_ROMS - 1 && palmRoms[i].model != model) {
+		i++;
+	}
+	return palmRoms[i].file;
 }
 
 // The time here, as a Palm counts it
@@ -360,7 +371,12 @@ static void setKeepPath(const char* game) {
 	const char* const name = slash ? slash + 1 : game;
 	const char* const dot = strrchr(name, '.');
 	int const length = dot && dot != name ? (int) (dot - name) : (int) strlen(name);
-	if (snprintf(keepPath, sizeof(keepPath), "%s/%.*s.%s.ram", folder, length, name, palmModels[palm.model].key) >= (int) sizeof(keepPath) - 8) {
+	// (Another ROM of the same model keeps its own: "m515-1")
+	char version[8] = "";
+	if (palm.version) {
+		snprintf(version, sizeof(version), "-%d", palm.version);
+	}
+	if (snprintf(keepPath, sizeof(keepPath), "%s/%.*s.%s%s.ram", folder, length, name, palmModels[palm.model].key, version) >= (int) sizeof(keepPath) - 8) {
 		keepPath[0] = 0;
 	}
 }
@@ -422,7 +438,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 	}
 	if (!findRom(wanted)) {
-		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM (%s) isn't in the system folder", palmModels[wanted].name, romNames[wanted]);
+		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM (%s) isn't in the system folder", palmModels[wanted].name, usualRom(wanted));
 		return false;
 	}
 	palmPower(&palm);

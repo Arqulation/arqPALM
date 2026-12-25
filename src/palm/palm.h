@@ -31,9 +31,18 @@ struct PalmModel {
 	const char* name;
 	uint32_t ramSize;
 	uint32_t rom;       // where its ROM is
-	uint32_t crc;       // its ROM's CRC-32, without the blank flash (FF) a dump may end with
 };
 extern const struct PalmModel palmModels[PALM_MODELS];
+
+// The system ROMs known, a model's usual one first
+struct PalmRom {
+	uint32_t crc;       // CRC-32, without the blank flash (FF) a dump may end with
+	enum PalmModelId model;
+	uint8_t version;    // which of the model's: memory and states go with the ROM they were made with
+	const char* file;   // what it is usually called
+};
+enum { PALM_ROMS = 5 };
+extern const struct PalmRom palmRoms[PALM_ROMS];
 
 // The buttons
 enum {
@@ -80,6 +89,7 @@ struct PalmLoader {
 
 struct Palm {
 	enum PalmModelId model;
+	uint8_t version;     // its ROM, as palmRoms has it
 	struct PalmInput input;
 	struct PalmState m;
 	struct DbMap map;    // made from the chip selects
@@ -95,8 +105,8 @@ struct Palm {
 	void (*seen)(uint32_t address, uint16_t data, bool upper, bool lower, bool write);
 };
 
-// The model a system ROM is for, by its contents; -1 when it isn't a known one
-int palmRomModel(const uint8_t* data, size_t size);
+// Which of palmRoms this is, by its contents; -1 when it isn't a known one
+int palmRomFind(const uint8_t* data, size_t size);
 bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size);
 // Its memory cleared and everything reset
 void palmPower(struct Palm* palm);

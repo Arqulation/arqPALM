@@ -30,9 +30,10 @@ alone: one it has no use for doesn't leave it, as it would on a real Palm. The s
 
 ## System ROMs
 
-It needs the machine's system ROM in the system folder. The file is known by its contents, so its name doesn't
+It needs the machine's system ROM in the system folder, or in a folder named `palm` in it. The file is known by its contents, so its name doesn't
 matter; `palmos41-en-m515.rom` is the usual one for the m515 and `palmos40-en-m500.rom`, whatever its name says, for
-the m505. A dump of the system without the 64 KB before it is fine.
+the m505. Other dumps known are the whole flash of both, with Palm OS 4.1 for the m515 and 4.0 or 4.1 for the m505;
+memory saved with one ROM isn't used with another. A dump of the system without the 64 KB before it is fine.
 
 ## Building
 

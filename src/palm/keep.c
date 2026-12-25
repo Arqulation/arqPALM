@@ -7,7 +7,7 @@
 #include <string.h>
 #include <zlib.h>
 
-// The file, little-endian: "arqPALM1", the model, its number of pages, the clock's four bytes and its day, the host's
+// The file, little-endian: "arqPALM1", the model (and from bit 8 its ROM's version), its number of pages, the clock's four bytes and its day, the host's
 // time (8 bytes); for each page its packed size (0 for one of zeros only) and those bytes; and the CRC-32 of it all.
 enum { HEAD = 32, MODEL = 8, COUNT = 12, CLOCK = 16, DAY = 20, NOW = 24 };
 static const char magic[8] = { 'a', 'r', 'q', 'P', 'A', 'L', 'M', '1' };
@@ -25,6 +25,7 @@ static uint64_t get(const uint8_t* p, int bytes) {
 	return v;
 }
 
+static uint32_t machine(const struct Palm* palm) { return palm->model | (uint32_t) palm->version << 8; }
 static unsigned pages(const struct Palm* palm) { return palmModels[palm->model].ramSize / PALM_PAGE; }
 
 void palmKeepFree(struct PalmKeep* keep) {
@@ -97,7 +98,7 @@ uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t n
 		return NULL;
 	}
 	memcpy(data, magic, sizeof(magic));
-	put(data + MODEL, palm->model, 4);
+	put(data + MODEL, machine(palm), 4);
 	put(data + COUNT, pages(palm), 4);
 	dbClockGet(&palm->m.db, data + CLOCK);
 	put(data + NOW, now, 8);
@@ -116,7 +117,7 @@ uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t n
 }
 
 bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t now) {
-	if (size < HEAD + 4 || size > UINT32_MAX || memcmp(data, magic, sizeof(magic)) || get(data + MODEL, 4) != (uint64_t) palm->model ||
+	if (size < HEAD + 4 || size > UINT32_MAX || memcmp(data, magic, sizeof(magic)) || get(data + MODEL, 4) != machine(palm) ||
 		get(data + COUNT, 4) != pages(palm) || get(data + size - 4, 4) != crc32(crc32(0, NULL, 0), data, (uInt) (size - 4))) {
 		return false;
 	}
