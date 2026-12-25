@@ -14,6 +14,7 @@
 //   PEEK="253,1 *16c+a,18"  memory to print after each frame that changed it: address,bytes, or an offset from the
 //               address held at *address (all in hexadecimal); up to eight
 //   GAME=file   a .prc, a .pdb or a .zip of them, put in and started before the first frame
+//   TIME=n      what its clock is set to with a game: seconds since the start of 1904
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
 #include "palm/palm.h"
 
@@ -122,6 +123,7 @@ int main(int argc, char** argv) {
 		fclose(f);
 		struct PalmFiles files;
 		bool const some = palmFilesRead(&files, game, gameSize);
+		palm.time = getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0;
 		int const refused = some ? palmInstall(&palm, &files) : -2;
 		printf("%d databases, program %d, refused %d, tick %llu\n", files.count, files.program, refused, (unsigned long long) palm.m.db.tick);
 		palmFilesFree(&files);

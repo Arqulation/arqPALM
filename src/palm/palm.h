@@ -87,6 +87,7 @@ struct Palm {
 	int sample;          // of this frame, the next
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
 	int16_t samples[PALM_FRAME_TICKS * 2];   // a stereo pair for each tick of the crystal
+	uint32_t time;       // for its clock as a game is put in: seconds since the start of 1904; 0 leaves the clock be
 	uint32_t romStart;   // where in the ROM it starts from a reset
 	uint8_t rom[PALM_ROM_SIZE], ram[PALM_RAM_SIZE];   // big-endian, as the bus has them
 	// For the runner: told of each access to a register or to nothing at all

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -178,9 +179,9 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqPALM";
 	info->library_version = "0.1";
-	info->valid_extensions = "prc|pdb";
+	info->valid_extensions = "prc|pdb|pqa|zip";
 	info->need_fullpath = false;
-	info->block_extract = false;
+	info->block_extract = true;   // (a zip's files belong together)
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
@@ -260,16 +261,23 @@ static bool findRom(enum PalmModelId wanted) {
 	return found;
 }
 
+// The time here, as a Palm counts it
+static uint32_t timeNow(void) {
+	time_t const now = time(NULL);
+	const struct tm* const t = localtime(&now);
+	if (!t) {
+		return 0;
+	}
+	int const year = t->tm_year - 4;   // since 1904, a leap year
+	return (uint32_t) ((year * 365 + (year + 3) / 4 + t->tm_yday) * 86400ll + t->tm_hour * 3600 + t->tm_min * 60 + (t->tm_sec > 59 ? 59 : t->tm_sec));
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
 	}
 	readOptions();
-	if (game && game->data) {
-		arqLoadError(environ_cb, logger, "arqPALM", "it can't load games yet: start it without one");
-		return false;
-	}
 	enum PalmModelId wanted = PALM_M515;
 	for (int i = 0; i < PALM_MODELS; i++) {
 		if (optionIs(environ_cb, "arq_palm_model", palmModels[i].key)) {
@@ -281,6 +289,23 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	palmPower(&palm);
+	if (game && game->data) {
+		struct PalmFiles files;
+		if (!palmFilesRead(&files, game->data, game->size) || files.program < 0) {
+			arqLoadError(environ_cb, logger, "arqPALM", files.count ? "there is no program in it, only data for one" : "it isn't a Palm program");
+			palmFilesFree(&files);
+			return false;
+		}
+		palm.time = timeNow();
+		int const refused = palmInstall(&palm, &files);
+		palmFilesFree(&files);
+		if (refused) {
+			arqLoadError(environ_cb, logger, "arqPALM", refused < 0 ? "the system didn't start" : "the system hadn't room for all of it");
+		}
+		if (refused < 0) {
+			return false;
+		}
+	}
 	stylus = (struct Stylus) { PALM_WIDTH * 128, PALM_HEIGHT * 128, 0 };
 	loaded = true;
 	giveDescriptors();

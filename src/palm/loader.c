@@ -22,7 +22,7 @@ enum {
 	MemHandleToLocalID = 0xa020, MemHandleLock = 0xa021, MemHandleUnlock = 0xa022, DmCreateDatabase = 0xa041, DmFindDatabase = 0xa045,
 	DmSetDatabaseInfo = 0xa047, DmOpenDatabase = 0xa049, DmCloseDatabase = 0xa04a, DmSetRecordInfo = 0xa051, DmNewRecord = 0xa055,
 	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysUIAppSwitch = 0xa0a7,
-	SysSetAutoOffTime = 0xa0c0, PenCalibrate = 0xa271,
+	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, PenCalibrate = 0xa271,
 };
 
 static const uint16_t code[] = {
@@ -72,7 +72,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 #define CALL_(number, kinds, ...) call(l, number, kinds, (const uint32_t[]) { __VA_ARGS__ })
 
 enum Step {
-	START, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
+	START, SET_CLOCK, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
 	ITEM_SET, CLOSED, ALL, STARTED, OVER,
 };
 
@@ -95,8 +95,16 @@ static void advance(struct Palm* palm) {
 		const struct PalmDatabase* const d = l->file < files->count ? &files->of[l->file] : NULL;
 		switch ((enum Step) l->step) {
 		case START:
-			l->step = l->start ? FIND : CALIBRATE;
+			l->step = SET_CLOCK;
 			CALL_(SysSetAutoOffTime, "b", 0);   // (it would go to sleep in the middle of a game played with few buttons)
+			return;
+		case SET_CLOCK:
+			// Before any game is there: every program is told of a new time, and some start playing whatever they are told
+			l->step = l->start ? FIND : CALIBRATE;
+			if (!palm->time || l->start) {
+				break;
+			}
+			CALL_(TimSetSeconds, "l", palm->time);
 			return;
 		case CALIBRATE:
 			// The digitiser set up, or the system asks for that before anything else: two touched points and where they were
