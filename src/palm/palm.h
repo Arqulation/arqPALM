@@ -23,7 +23,7 @@ enum {
 	PALM_ROM_SIZE = 4 << 20, PALM_RAM_SIZE = 16 << 20,   // the most any has
 };
 
-enum PalmModelId { PALM_M515, PALM_M500, PALM_MODELS };
+enum PalmModelId { PALM_M515, PALM_M505, PALM_MODELS };
 
 struct PalmModel {
 	const char* key;    // as the core's option has it

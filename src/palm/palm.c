@@ -10,7 +10,8 @@
 
 const struct PalmModel palmModels[PALM_MODELS] = {
 	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 0xa2b895d5 },
-	[PALM_M500] = { "m500", "Palm m500", 8 << 20, 0x10000000, 0x9261a5aa },
+	// (Its usual file is called an m500's, but the system in it works a colour screen, which the m500 hasn't)
+	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 0x9261a5aa },
 };
 
 int palmRomModel(const uint8_t* data, size_t size) {
@@ -74,7 +75,7 @@ static inline void put(uint8_t* p, uint16_t data, bool upper, bool lower) {
 
 static inline bool in(const struct DbWindow* w, uint32_t address) { return w->on && address - w->base < w->size; }
 
-static bool hasColour(const struct Palm* palm) { return palm->model == PALM_M515; }
+static bool hasColour(const struct Palm* palm) { return palm->model == PALM_M515 || palm->model == PALM_M505; }
 
 // The screen controller says when it is between pictures; one takes the time of a frame here, its last eighth blank
 static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FRAME_TICKS >= PALM_FRAME_TICKS * 7 / 8; }
@@ -100,7 +101,8 @@ static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint3
 
 uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 	if (__builtin_expect(palm->map.bootEverywhere, 0) && address < REGISTERS) {
-		return word(palm->rom + (palm->romStart + address) % PALM_ROM_SIZE);
+		// (The reset vectors: without the boot program they are the system's own)
+		return word(palm->rom + (address < 8 ? palm->romStart + address : address) % PALM_ROM_SIZE);
 	}
 	if (address < palmModels[palm->model].ramSize) {
 		return word(palm->ram + address);

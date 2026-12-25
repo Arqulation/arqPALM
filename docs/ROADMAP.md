@@ -21,7 +21,8 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [ ] The buttons
 - [ ] The printed strip under the screen: writing area and four buttons, drawn by us, with an option to hide it
 - [ ] The system tick measured against the clock, before any tuning for speed
-- [ ] The m500 on the same machine, with the DragonBall's own screen controller
+- [ ] The m505 on the same machine. Its usual ROM file is called `palmos40-en-m500.rom`, but the system in it works the
+      colour chip, so it is not the grey m500's
 
 ## 2. Games
 
@@ -37,7 +38,8 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 
 - [ ] The DragonBall EZ: the m100, IIIc, IIIe, Vx and their like
 - [ ] The first DragonBall: the Pilots, the PalmPilots, the III and V
-- [ ] Grey screens, and Palm OS 1 to 4
+- [ ] The DragonBall's own screen controller, for the grey screens: the m500 (no ROM of it yet) and all the older
+      ones; and Palm OS 1 to 4
 - [ ] The machine a game needs, by what it asks of the system
 
 ## 4. ARM machines with Palm OS 5

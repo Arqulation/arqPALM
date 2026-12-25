@@ -26,9 +26,9 @@ static bool loaded;
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_palm_model", "Machine", NULL,
-		"The Palm m515 has a colour screen, the m500 a grey one. Each needs its own system ROM. Applies when a game "
+		"Both have the same colour screen; the m515 has twice the memory and a newer system. Each needs its own system ROM. Applies when a game "
 		"is loaded.",
-		NULL, "system", { { "m515", "Palm m515" }, { "m500", "Palm m500" }, { NULL, NULL } }, "m515" },
+		NULL, "system", { { "m515", "Palm m515" }, { "m505", "Palm m505" }, { NULL, NULL } }, "m515" },
 	{ "arq_palm_strip", "Handwriting Area", NULL,
 		"The printed strip under the screen, with the writing area and its four buttons. Off gives the picture's "
 		"room to the screen.",
@@ -235,7 +235,7 @@ static bool useRom(const char* path, enum PalmModelId wanted) {
 // What each is usually called: looked for first, and named when it isn't there
 static const char* const romNames[PALM_MODELS] = {
 	[PALM_M515] = "palmos41-en-m515.rom",
-	[PALM_M500] = "palmos40-en-m500.rom",
+	[PALM_M505] = "palmos40-en-m500.rom",
 };
 
 static bool findRom(enum PalmModelId wanted) {

@@ -1,13 +1,13 @@
 # arqPALM
 
 An emulator of Palm OS handhelds, for ARM and x86 handhelds and desktops: a libretro core and a standalone app.
-It is at its beginning: the processor runs the first of a Palm m515's or m500's system ROM, and there is no picture
+It is at its beginning: the processor runs the first of a Palm m515's or m505's system ROM, and there is no picture
 yet (`docs/ROADMAP.md`).
 
 ## System ROMs
 
 It needs the machine's system ROM in the system folder. The file is known by its contents, so its name doesn't
-matter; `palmos41-en-m515.rom` is the usual one for the m515 and `palmos40-en-m500.rom` for the m500. A dump of the
+matter; `palmos41-en-m515.rom` is the usual one for the m515 and `palmos40-en-m500.rom`, whatever its name says, for the m505. A dump of the
 system without the 64 KB before it is fine.
 
 ## Building
