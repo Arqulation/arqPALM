@@ -65,3 +65,9 @@ endif()
 add_executable(coretest tests/coretest.c)
 target_include_directories(coretest PRIVATE arqulators/libretro)
 target_link_libraries(coretest ZLIB::ZLIB dl)
+
+# The chip against its manual; needs no system ROM
+enable_testing()
+add_executable(chiptest tests/chiptest.c)
+target_link_libraries(chiptest arq_palm)
+add_test(NAME chip COMMAND chiptest)

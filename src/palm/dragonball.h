@@ -40,7 +40,7 @@ struct DbState {
 	uint32_t tick;        // ticks since power-on
 	uint32_t tickClocks;  // clocks to a tick
 	uint32_t second;      // ticks into the second
-	uint64_t sleepAt;     // the PLL told to stop: when it does (0: it wasn't)
+	uint64_t sleepAt;     // the PLL told to stop: when it does (0: it wasn't); once asleep, up to when that is in slept
 	uint8_t asleep;       // 1 the PLL is off, 2 it is on its way back
 	uint8_t wakeTicks;
 	uint8_t burst;        // the power control's place in its 31 ticks

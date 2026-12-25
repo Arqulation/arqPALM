@@ -103,7 +103,7 @@ void dbReset(struct DbState* s, enum DbChip chip, bool power) {
 }
 
 // SYSCLK's own time: the clocks it didn't sleep through
-static inline uint64_t systemTime(const struct DbState* s) { return s->clock - s->slept; }
+static inline uint64_t systemTime(const struct DbState* s) { return (s->asleep ? s->sleepAt : s->clock) - s->slept; }
 
 // --- Interrupts
 
@@ -238,7 +238,9 @@ static void interrupts(struct DbState* s) {
 		// A wake-up event: the power control lets the processor run again, a sleeping PLL starts
 		s->r[PCTLR] &= 0x7f;
 		s->cpuOff = 0;
-		s->sleepAt = 0;
+		if (!s->asleep) {
+			s->sleepAt = 0;
+		}
 		if (s->asleep == 1) {
 			s->asleep = 2;
 			s->wakeTicks = (uint8_t[]) { 32, 48, 64, 96 }[s->r[PLLCR + 1] & 3];
@@ -578,14 +580,18 @@ static void tick(struct DbState* s, const struct DbBoard* board) {
 	s->high = 0;
 	s->tick++;
 	if (s->asleep) {
-		s->slept += s->tickClocks;
+		// (Only from when it fell asleep, which may have been within this tick)
+		uint64_t const off = s->tickAt > s->sleepAt ? s->tickAt - s->sleepAt : 0;
+		s->slept += off;
+		s->sleepAt += off;
 		if (s->pwmAt) {
-			s->pwmAt += s->tickClocks;
-			s->pwmFall += s->tickClocks;
+			s->pwmAt += off;
+			s->pwmFall += off;
 		}
 		s->pwmFrom = s->tickAt;
 		if (s->asleep == 2 && !--s->wakeTicks) {
 			s->asleep = 0;
+			s->sleepAt = 0;
 			s->r[PLLCR + 1] &= (uint8_t) ~8;
 		}
 	}
@@ -683,7 +689,7 @@ static void units(struct DbState* s) {
 		set(s, SPICONT1, get(s, SPICONT1) & ~0x0100);
 	}
 	if (s->sleepAt && s->clock >= s->sleepAt) {
-		s->sleepAt = 0;
+		s->sleepAt = s->clock;
 		s->asleep = 1;
 	}
 }
@@ -906,7 +912,7 @@ void dbWrite(struct DbState* s, const struct DbBoard* board, uint32_t offset, ui
 		put(s, offset, data, upper, lower);
 		if ((merged & 8) && !(old & 8) && !s->asleep) {
 			s->sleepAt = s->clock + 30;
-		} else if (!(merged & 8)) {
+		} else if (!(merged & 8) && !s->asleep) {
 			s->sleepAt = 0;
 		}
 		break;
@@ -1046,6 +1052,9 @@ void dbLoaded(struct DbState* s) {
 	}
 	if (s->clock > UINT64_MAX / 2 || s->slept > s->clock) {
 		s->clock = s->slept = 0;
+	}
+	if (s->asleep && (s->sleepAt < s->slept || s->sleepAt > s->clock || s->clock - s->sleepAt > 65536)) {
+		s->sleepAt = s->clock;   // (or a state from before it was kept)
 	}
 	if (s->tickAt > s->clock + s->tickClocks || s->tickAt + 65536 < s->clock) {
 		s->tickAt = s->clock + s->tickClocks;

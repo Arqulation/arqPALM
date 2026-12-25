@@ -8,13 +8,13 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [x] The 68000 (Arqulators') with all 32 address lines, which the DragonBall's chip selects use
 - [x] System ROMs found by their contents, whole or without the boot program before the system
 - [x] Save states, the runner, the libretro core and the app
-- [ ] The DragonBall VZ, each part against its manual
+- [x] The DragonBall VZ, each part against its manual
   - [x] The PLL and the system clock, sleeping and waking
   - [x] Chip selects: where memory, the ROM and the screen chip answer, and their wait states
   - [x] The interrupt controller, and the ports with their interrupts
   - [x] The two timers and the watchdog
-  - [ ] The real-time clock and its alarms
-  - [ ] Both SPIs, both UARTs with nothing plugged in
+  - [x] The real-time clock, its alarms and its stopwatch
+  - [x] Both SPIs, both UARTs with nothing plugged in
   - [x] PWM sound
 - [ ] The m515's colour screen chip and its backlight
 - [x] The digitiser, with the screen's own calibration
@@ -29,7 +29,8 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [x] .prc and .pdb files, and .zip files of them, put into the running system through its own database calls
 - [x] The game started by itself, with its data from a second file beside it
 - [x] Memory kept in the save folder, never in the ROM or the game's file, and the clock going on meanwhile
-- [ ] Test programs of our own for the timers, sound and screen modes
+- [x] A test of our own for the clock, timers, sound, sleep, serial units and greys, against the manual
+      (`tests/chiptest.c`; needs no ROM)
 - [x] The app buttons and the stylus set for games: which pad button presses what
 - [ ] Every game to hand starts and answers input, at full speed on the slowest handheld. A recompiler only if
       measuring there says it's needed
