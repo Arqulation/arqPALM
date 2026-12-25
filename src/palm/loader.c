@@ -93,7 +93,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 
 enum Step {
 	START, SET_CLOCK, KEEP_DATE, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
-	ITEM_SET, CLOSED, ALL, STARTED, OVER,
+	ITEM_SET, CLOSED, ALL, LAUNCHER, STARTED, OVER,
 };
 
 static bool copyIn(struct Palm* palm, uint32_t to, const struct PalmItem* item) {
@@ -291,6 +291,20 @@ static void advance(struct Palm* palm) {
 				CALL_(SysUIAppSwitch, "wlwl", 0, l->ids[files->program], 0, 0);
 				return;
 			}
+			if (files->card) {
+				// Not the introduction of a new machine: the launcher, which shows a card's programs
+				l->step = LAUNCHER;
+				memcpy(w + NAME, "Launcher", 9);
+				CALL_(DmFindDatabase, "wl", 0, WINDOW + NAME);
+				return;
+			}
+			break;
+		case LAUNCHER:
+			l->step = STARTED;
+			if (result) {
+				CALL_(SysUIAppSwitch, "wlwl", 0, result, 0, 0);
+				return;
+			}
 			break;
 		case STARTED:
 		case OVER:
@@ -353,7 +367,7 @@ static int pass(struct Palm* palm, const struct PalmFiles* files, bool start) {
 			}
 		}
 	}
-	if (entry && start && files->program >= 0) {
+	if (entry && start && (files->program >= 0 || files->card)) {
 		uint8_t* const at = palm->ram + entry + ((SYS_HANDLE_EVENT & 0xfff) - (EVT_GET_EVENT & 0xfff)) * 4;
 		palm->m.handleEvent = palmLong(at);
 		whole(at, WINDOW + FILTER);

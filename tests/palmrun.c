@@ -183,7 +183,7 @@ int main(int argc, char** argv) {
 		static uint8_t game[64 << 20];
 		size_t const gameSize = fread(game, 1, sizeof(game), f);
 		fclose(f);
-		struct PalmFiles files;
+		static struct PalmFiles files;
 		bool const some = palmFilesRead(&files, game, gameSize);
 		if (getenv("DATA") && (f = fopen(getenv("DATA"), "rb"))) {
 			size_t const more = fread(game, 1, sizeof(game), f);
@@ -203,7 +203,9 @@ int main(int argc, char** argv) {
 		}
 		int const refused = resumed ? palmStart(&palm, &files) : some ? palmInstall(&palm, &files) : -2;
 		printf("%d databases, program %d, refused %d, tick %llu\n", files.count, files.program, refused, (unsigned long long) palm.m.db.tick);
-		palmFilesFree(&files);
+		palm.card = files.card;   // (its files stay, for the card)
+		palm.cardSize = files.cardSize;
+		palmInsert(&palm, true);
 	}
 	uint8_t* const state = malloc(palmStateSize(&palm));
 	uLong pictures = crc32(0, NULL, 0), sound = pictures, last = 0;

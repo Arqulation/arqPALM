@@ -208,7 +208,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqPALM";
 	info->library_version = "0.1";
-	info->valid_extensions = "prc|pdb|pqa|zip";
+	info->valid_extensions = "prc|pdb|pqa|bin|img|zip";
 	info->need_fullpath = false;
 	info->block_extract = true;   // (a zip's files belong together)
 }
@@ -425,6 +425,9 @@ static void writeKeep(void) {
 	keepFailed = !good;
 }
 
+// Whether there is a game, or a card with some
+static bool someGame(void) { return files.count || files.card; }
+
 // The machine as it was left; false when there is nothing to go on from
 static bool readKeep(void) {
 	size_t size = 0;
@@ -434,7 +437,7 @@ static bool readKeep(void) {
 	}
 	bool good = palmKeepRead(&palm, data, size, (uint64_t) time(NULL));
 	free(data);
-	good = good && (!files.count || palmStart(&palm, &files) >= 0);
+	good = good && (!someGame() || palmStart(&palm, &files) >= 0);
 	if (!good) {
 		char other[sizeof(keepPath) + 8];
 		snprintf(other, sizeof(other), "%s.bad", keepPath);
@@ -472,14 +475,19 @@ bool retro_load_game(const struct retro_game_info* game) {
 		if (palmFilesRead(&files, game->data, game->size)) {
 			addData(&files, game->path);
 		}
-		if (files.program < 0 || !files.count) {
+		if (files.card && !palmHasSlot(&palm)) {
+			arqLoadError(environ_cb, logger, "arqPALM", "it is a memory card, which goes into an m515, m505 or m130");
+			palmFilesFree(&files);
+			return false;
+		}
+		if (!files.card && (files.program < 0 || !files.count)) {
 			arqLoadError(environ_cb, logger, "arqPALM", files.count ? "there is no program in it, only data for one" : "it isn't a Palm program");
 			palmFilesFree(&files);
 			return false;
 		}
 	}
 	bool const resumed = readKeep();
-	if (files.count && !resumed) {
+	if (someGame() && !resumed) {
 		palm.time = timeNow();
 		int const refused = palmInstall(&palm, &files);
 		if (refused) {
@@ -490,6 +498,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 			return false;
 		}
 	}
+	palm.card = files.card;
+	palm.cardSize = files.cardSize;
+	palmInsert(&palm, true);
 	stylus = (struct Stylus) { PALM_WIDTH * 128, PALM_HEIGHT * 128, 0 };
 	loaded = true;
 	giveDescriptors();
@@ -511,15 +522,18 @@ void retro_unload_game(void) {
 		}
 		palmKeepFree(&keep);
 		palmFilesFree(&files);
+		palm.card = NULL;
 	}
 	loaded = false;
 }
 
 void retro_reset(void) {
+	palmInsert(&palm, false);   // (a card is put in again once the system runs, as it takes notice of that)
 	palmReset(&palm);
-	if (files.count) {
+	if (someGame()) {
 		palmStart(&palm, &files);
 	}
+	palmInsert(&palm, true);
 }
 
 size_t retro_serialize_size(void) { return loaded ? palmStateSize(&palm) + sizeof(stylus) : 0; }

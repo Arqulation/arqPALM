@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "card.h"
 #include "dragonball.h"
 #include "files.h"
 #include "mediaq.h"
@@ -83,6 +84,7 @@ struct PalmState {
 	struct S1dState lcd;
 	struct PalmTouch touch;
 	struct PalmInput input;
+	struct PalmCard card;
 	uint32_t frameEnd;     // the crystal's tick a frame ends at
 	uint32_t handleEvent;  // the system's SysHandleEvent, once a game is in and its events are looked at first (loader.c)
 	int32_t hum;           // the sound's average, which a speaker doesn't give
@@ -109,6 +111,8 @@ struct Palm {
 	struct PalmState m;
 	struct DbMap map;    // made from the chip selects
 	struct DbBoard board;
+	const uint8_t* card;   // the image of the one for its slot, the caller's
+	size_t cardSize;
 	struct PalmLoader* loader;   // only while a game is put in
 	int sample;          // of this frame, the next
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
@@ -122,6 +126,9 @@ struct Palm {
 
 // Which of palmRoms this is, by its contents; -1 when it isn't a known one
 int palmRomFind(const uint8_t* data, size_t size);
+// Whether the machine has a slot for a memory card; and the image in palm->card put into it, or taken out
+bool palmHasSlot(const struct Palm* palm);
+void palmInsert(struct Palm* palm, bool in);
 bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size);
 // Its memory cleared and everything reset
 void palmPower(struct Palm* palm);

@@ -311,10 +311,29 @@ static uint16_t touchExchange(void* context, uint16_t out, unsigned bits) {
 	return in;
 }
 
+// The card's slot, as the m515's system works it: port E's fourth pin switches its power on when low, port J's fourth
+// chooses it, and its being there joins port D's sixth pin (IRQ2) to port E's eighth, which is low while the slot is off.
+// Port F's seventh is its write protection's switch.
+enum { CARD_POWER = 0x08, CARD_SELECT = 0x08, CARD_THERE = 0x20, CARD_LINE = 0x80 };
+
+bool palmHasSlot(const struct Palm* palm) { return palmModels[palm->model].chip == DB_VZ; }
+
+static bool cardPowered(const struct Palm* palm) {
+	return palm->m.card.in && palm->card && !(dbOutputs(&palm->m.db, DB_PORT_E) & CARD_POWER);
+}
+
+void palmInsert(struct Palm* palm, bool in) {
+	palm->m.card.in = in && palm->card && palmHasSlot(palm);
+	palmCardReset(&palm->m.card);
+	dbPins(&palm->m.db, &palm->board);
+}
+
 static uint16_t cardExchange(void* context, uint16_t out, unsigned bits) {
-	(void) context;
-	(void) out;
-	return (uint16_t) ((1u << bits) - 1);   // no card
+	struct Palm* const palm = context;
+	if (!cardPowered(palm) || (dbOutputs(&palm->m.db, DB_PORT_J) & CARD_SELECT)) {
+		return (uint16_t) ((1u << bits) - 1);
+	}
+	return palmCardExchange(&palm->m.card, palm->card, palm->cardSize, out, bits);
 }
 
 // The buttons, in three rows of four: a row is chosen by pulling its pin low, and its buttons pull port D's low then
@@ -349,6 +368,9 @@ static uint8_t pins(void* context, enum DbPort port) {
 	if (port == DB_PORT_M && palm->m.input.pen && palmModels[palm->model].chip == DB_FIRST) {
 		p &= (uint8_t) ~0x40;
 	}
+	if (port == DB_PORT_D && palm->m.card.in && !(dbOutputs(&palm->m.db, DB_PORT_E) & CARD_LINE)) {
+		p &= (uint8_t) ~CARD_THERE;
+	}
 	if (port == DB_PORT_F && palm->m.input.pen && palm->m.touch.asleepAfter && palmModels[palm->model].chip != DB_FIRST) {
 		p &= (uint8_t) ~2;   // the touch chip's interrupt
 	}
@@ -356,8 +378,12 @@ static uint8_t pins(void* context, enum DbPort port) {
 }
 
 static void driven(void* context, enum DbPort port) {
-	(void) context;
-	(void) port;   // (dbPins follows, which looks at the buttons again)
+	struct Palm* const palm = context;   // (dbPins follows, which looks at the buttons again)
+	if (palm->m.card.in && port == DB_PORT_E && !cardPowered(palm)) {
+		palmCardReset(&palm->m.card);
+	} else if (palm->m.card.in && port == DB_PORT_J && (dbOutputs(&palm->m.db, DB_PORT_J) & CARD_SELECT)) {
+		palmCardDeselect(&palm->m.card);
+	}
 }
 
 static void mapped(void* context) {
@@ -387,6 +413,7 @@ static void resetChips(struct Palm* palm, bool power) {
 	}
 	memset(&palm->m.touch, 0, sizeof(palm->m.touch));
 	palm->m.touch.asleepAfter = 1;
+	palmCardReset(&palm->m.card);
 	mapped(palm);
 }
 
@@ -427,7 +454,7 @@ void palmRunFrame(struct Palm* palm) {
 
 // --- States: a header, the machine, the processor and the memory the model has
 
-enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 4, HEADER = 3 * sizeof(uint32_t) };
+enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 5, HEADER = 3 * sizeof(uint32_t) };
 
 static size_t memorySize(const struct Palm* palm) { return palmModels[palm->model].ramSize + (screenOf(palm) == PALM_MEDIAQ ? MQ_SIZE : 0); }
 
@@ -463,6 +490,8 @@ bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 	memcpy(&flag, &m->input.pen, 1);
 	m->input.pen = flag != 0;
 	m->touch.bits &= 7;
+	palmCardLoaded(&m->card);
+	m->card.in = m->card.in && palm->card;
 	m->db.chip = palmModels[palm->model].chip;
 	dbLoaded(&m->db);
 	mapped(palm);

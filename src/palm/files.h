@@ -22,9 +22,11 @@ struct PalmFiles {
 	struct PalmDatabase of[PALM_FILES_MOST];
 	int count;
 	int program;       // the one to start, or -1
+	uint8_t* card;     // or an image of a whole memory card
+	size_t cardSize;
 };
 
-// Every database in a file or a zip; false when there is none
+// Every database in a file or a zip, and a card's image; false when there is nothing
 bool palmFilesRead(struct PalmFiles* files, const uint8_t* data, size_t size);
 // Those of another file of the same game, after them
 void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size);

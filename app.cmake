@@ -17,7 +17,7 @@ set(APP_MIME application/zip)
 set(APP_WINDOW 160 220)
 # The game list's files (archives too), and what's looked for inside an archive: nothing, since a zip's
 # program and data belong together and the core takes them all.
-set(APP_EXTENSIONS prc pdb pqa zip)
+set(APP_EXTENSIONS prc pdb pqa bin img zip)
 set(APP_ARCHIVED)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).

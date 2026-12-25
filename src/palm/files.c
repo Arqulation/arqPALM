@@ -5,6 +5,7 @@
 // The files, from "Palm File Format Specification": a header of 78 bytes, a list of the records (8 bytes each) or the
 // resources (10 bytes), and their data in the list's order. Nothing a file says is believed before it is checked.
 #include "files.h"
+#include "card.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -72,6 +73,11 @@ struct PalmItem palmDatabaseInfo(const struct PalmDatabase* d) {
 
 static void take(struct PalmFiles* files, uint8_t* data, size_t size) {
 	struct PalmDatabase d = { data, size, 0, false };
+	if (data && !files->card && palmCardBlocks(data, size)) {
+		files->card = data;
+		files->cardSize = size;
+		return;
+	}
 	if (!data || files->count == PALM_FILES_MOST || !understand(&d)) {
 		free(data);
 		return;
@@ -149,7 +155,7 @@ bool palmFilesRead(struct PalmFiles* files, const uint8_t* data, size_t size) {
 	memset(files, 0, sizeof(*files));
 	files->program = -1;
 	palmFilesAdd(files, data, size);
-	return files->count > 0;
+	return files->count > 0 || files->card;
 }
 
 void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size) {
@@ -165,6 +171,7 @@ void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size) {
 }
 
 void palmFilesFree(struct PalmFiles* files) {
+	free(files->card);
 	for (int i = 0; i < files->count; i++) {
 		free(files->of[i].data);
 	}

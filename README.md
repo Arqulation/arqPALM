@@ -15,6 +15,10 @@ calls and starts by itself. When its data is in a second zip beside it, "Name (U
 (LoRes).zip", that is found and put in too. Games made for Palm OS 5 say that they need it: these machines have Palm
 OS 1 to 4. An older system turns many games away: the III has 3.0 or 3.3, and quite a few ask for 3.5.
 
+A game collection sold on a memory card is an image of the whole card (`.bin` or `.img`, or in a `.zip`). It goes into
+the slot of the m515, m505 or m130, and the launcher shows its programs. The card is write-protected here:
+scores go into the Palm's own memory.
+
 A Palm's memory is its disk, and a battery keeps it. Here it is a file in the save folder, named after the game and the
 machine (`Name.m515.ram`): scores, settings and registrations are in it, and the clock goes on while it is off. The
 game's own file is never written to. Delete that file to start afresh.
@@ -57,6 +61,8 @@ This makes `arq_palm_libretro.so`. `-DARQ_PALM_APP=ON` builds the app too.
 ## Testing
 
 - `palmrun` runs the machine without a screen and prints checksums (`tests/palmrun.c` lists what it can do).
+- `chiptest` and `cardtest` check the processor's own units and the memory card against their documents, with no ROM
+  (`ctest` runs both).
 - `coretest` drives the libretro core and checks that save states replay exactly.
 
 ## Licence
