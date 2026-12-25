@@ -11,36 +11,40 @@
 #define M500_KEYS { { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }
 
 const struct PalmModel palmModels[PALM_MODELS] = {
-	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, false, true },
-	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, false, true },
-	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, false, false },
-	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, true, false },
+	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
+	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
+	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
+	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
 	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_B, DB_PORT_B, DB_PORT_B }, { 0x02, 0x08, 0x40 },
-		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, false, false },
-	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, false, true },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, PALM_GREY },
+	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
 	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_D, DB_PORT_G, DB_PORT_G }, { 0x08, 0x10, 0x08 },
-		{ { PALM_APP1, PALM_APP2, PALM_APP3 }, { PALM_APP4, PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0, 2, 3000, false, false },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3 }, { PALM_APP4, PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0, 2, 3000, PALM_GREY },
+	[PALM_IIIC] = { "iiic", "Palm IIIc", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_C, DB_PORT_C, DB_PORT_C }, { 0x01, 0x02, 0x04 },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0x09, 2, 2300, PALM_SED1375 },
 };
 
 const struct PalmRom palmRoms[PALM_ROMS] = {
-	{ 0xa2b895d5, PALM_M515, 0, "palmos41-en-m515.rom" },
-	{ 0xb294a6ae, PALM_M515, 1, "palmos41-en-m515.rom" },
+	{ 0xa2b895d5, PALM_M515, 0, "palmos41-en-m515.rom", false },
+	{ 0xb294a6ae, PALM_M515, 1, "palmos41-en-m515.rom", false },
 	// (Called an m500's, but it is the first part of the m505's, and works a colour screen, which the m500 hasn't)
-	{ 0x9261a5aa, PALM_M505, 0, "palmos40-en-m500.rom" },
-	{ 0x822a4679, PALM_M505, 1, "palmos40-en-m505.rom" },
-	{ 0xd248202a, PALM_M505, 2, "palmos41-en-m505.rom" },
-	{ 0xe59f4dff, PALM_VX, 0, "palmvx41-en.rom" },
-	{ 0x488e4638, PALM_VX, 1, "palmvx40-en.rom" },
-	{ 0x3fc0cc6d, PALM_VX, 2, "palmvx33-en.rom" },
-	{ 0xcaced2bd, PALM_V, 0, "palmv31-en-2.rom" },
-	{ 0x4656b2ae, PALM_V, 1, "palmv31-en.rom" },
-	{ 0xc786db12, PALM_V, 2, "palmv31-jp.rom" },
-	{ 0xa9631dcf, PALM_V, 3, "palmv31-de.rom" },
-	{ 0x0d933a1c, PALM_V, 4, "palmv31-fr.rom" },
-	{ 0xcc46ca1f, PALM_V, 5, "palmv31-sp.rom" },
-	{ 0xae8dda60, PALM_M100, 0, "palmm100-351-en.rom" },
-	{ 0x58046b7e, PALM_M130, 0, "palmm130-40-en.rom" },
-	{ 0xc9e55271, PALM_VISOR, 0, "visor-352-en.rom" },
+	{ 0x9261a5aa, PALM_M505, 0, "palmos40-en-m500.rom", false },
+	{ 0x822a4679, PALM_M505, 1, "palmos40-en-m505.rom", false },
+	{ 0xd248202a, PALM_M505, 2, "palmos41-en-m505.rom", false },
+	{ 0xe59f4dff, PALM_VX, 0, "palmvx41-en.rom", false },
+	{ 0x488e4638, PALM_VX, 1, "palmvx40-en.rom", false },
+	{ 0x3fc0cc6d, PALM_VX, 2, "palmvx33-en.rom", false },
+	{ 0xcaced2bd, PALM_V, 0, "palmv31-en-2.rom", true },
+	{ 0x4656b2ae, PALM_V, 1, "palmv31-en.rom", false },
+	{ 0xc786db12, PALM_V, 2, "palmv31-jp.rom", false },
+	{ 0xa9631dcf, PALM_V, 3, "palmv31-de.rom", false },
+	{ 0x0d933a1c, PALM_V, 4, "palmv31-fr.rom", false },
+	{ 0xcc46ca1f, PALM_V, 5, "palmv31-sp.rom", false },
+	{ 0xae8dda60, PALM_M100, 0, "palmm100-351-en.rom", false },
+	{ 0x58046b7e, PALM_M130, 0, "palmm130-40-en.rom", false },
+	{ 0xc9e55271, PALM_VISOR, 0, "visor-352-en.rom", false },
+	{ 0x6b2a5ad2, PALM_IIIC, 0, "palmiiic40-en.rom", false },
+	{ 0xa9779f3a, PALM_IIIC, 1, "palmiiic350-ch.rom", false },
 };
 
 int palmRomFind(const uint8_t* data, size_t size) {
@@ -77,6 +81,7 @@ bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size) {
 	}
 	palm->model = palmRoms[known].model;
 	palm->version = palmRoms[known].version;
+	palm->plain = palmRoms[known].plain;
 	memset(palm->rom, 0xff, sizeof(palm->rom));
 	palm->romStart = systemAlone(data, size, &palmModels[palm->model]) ? palmModels[palm->model].system : 0;
 	uint32_t const romSize = palmModels[palm->model].romSize;
@@ -104,7 +109,7 @@ static inline void put(uint8_t* p, uint16_t data, bool upper, bool lower) {
 
 static inline bool in(const struct DbWindow* w, uint32_t address) { return w->on && address - w->base < w->size; }
 
-static bool hasColour(const struct Palm* palm) { return palmModels[palm->model].colour; }
+static enum PalmScreen screenOf(const struct Palm* palm) { return (enum PalmScreen) palmModels[palm->model].screen; }
 
 // The screen controller says when it is between pictures; one takes the time of a frame here, its last eighth blank
 static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FRAME_TICKS >= PALM_FRAME_TICKS * 7 / 8; }
@@ -116,7 +121,11 @@ static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint3
 	}
 	if (address >= REGISTERS) {
 		data = dbRead(&palm->m.db, &palm->board, address - REGISTERS, upper, lower);
-	} else if (hasColour(palm) && in(&palm->map.b[0], address)) {
+	} else if (screenOf(palm) == PALM_SED1375 && in(&palm->map.b[0], address)) {
+		uint32_t const at = (address - palm->map.b[0].base) & (SED_SIZE - 2);
+		data = upper ? (uint16_t) (sedRead(&palm->m.lcd, at, blanking(palm)) << 8) : 0;
+		data |= lower ? sedRead(&palm->m.lcd, at | 1, blanking(palm)) : 0;
+	} else if (screenOf(palm) == PALM_S1D13706 && in(&palm->map.b[0], address)) {
 		uint32_t const at = address - palm->map.b[0].base;
 		if (at & S1D_SELECT) {
 			uint32_t const byte = at & (S1D_SELECT - 2);
@@ -155,7 +164,18 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 		palmWindowWrite(palm, address, data, upper, lower);
 		return;
 	}
-	if (address < REGISTERS && hasColour(palm) && in(&palm->map.b[0], address)) {
+	if (address < REGISTERS && screenOf(palm) == PALM_SED1375 && in(&palm->map.b[0], address)) {
+		uint32_t const at = (address - palm->map.b[0].base) & (SED_SIZE - 2);
+		if (upper) {
+			sedWrite(&palm->m.lcd, at, (uint8_t) (data >> 8));
+		}
+		if (lower) {
+			sedWrite(&palm->m.lcd, at | 1, (uint8_t) data);
+		}
+		if (at < SED_REGISTERS) {
+			return;
+		}
+	} else if (address < REGISTERS && screenOf(palm) == PALM_S1D13706 && in(&palm->map.b[0], address)) {
 		uint32_t const at = address - palm->map.b[0].base;
 		if (at & S1D_SELECT) {
 			uint32_t const byte = at & (S1D_SELECT - 2);
@@ -190,7 +210,7 @@ static uint16_t touchValue(const struct Palm* palm, unsigned channel) {
 	// Where it is touched, down and across: exactly what the system's own numbers for a digitiser not yet set up (an
 	// offset of 18 and 20, a scale of 252 and 185 in 256; or none, in the plain ones) turn into that dot, so nobody has
 	// to set it up
-	bool const plain = palmModels[palm->model].plain;
+	bool const plain = palm->plain;
 	int32_t const down = 256 - (plain ? input->penY : 18 + (input->penY * 256 + 128) / 252);
 	int32_t const across = 256 - (plain ? input->penX : 20 + (input->penX * 256 + 128) / 185);
 	switch (channel) {
@@ -284,7 +304,7 @@ static void ticked(void* context, uint32_t high, uint32_t clocks) {
 
 static void resetChips(struct Palm* palm, bool power) {
 	dbReset(&palm->m.db, (enum DbChip) palmModels[palm->model].chip, power);
-	s1dReset(&palm->m.lcd);
+	(screenOf(palm) == PALM_SED1375 ? sedReset : s1dReset)(&palm->m.lcd);
 	memset(&palm->m.touch, 0, sizeof(palm->m.touch));
 	palm->m.touch.asleepAfter = 1;
 	mapped(palm);
@@ -305,8 +325,10 @@ void palmReset(struct Palm* palm) {
 }
 
 static void draw(struct Palm* palm) {
-	if (hasColour(palm)) {
+	if (screenOf(palm) == PALM_S1D13706) {
 		s1dDraw(&palm->m.lcd, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
+	} else if (screenOf(palm) == PALM_SED1375) {
+		sedDraw(&palm->m.lcd, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
 	} else {
 		dbDraw(&palm->m.db, palm->ram, palmModels[palm->model].ramSize, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
 	}

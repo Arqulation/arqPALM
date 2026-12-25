@@ -13,7 +13,7 @@
 
 #include "dragonball.h"
 #include "files.h"
-#include "s1d13706.h"
+#include "sed1375.h"
 
 enum {
 	// The machine's 32.768 kHz crystal is what it tells time by, and the system clock is a whole multiple of it, so a
@@ -24,7 +24,9 @@ enum {
 	PALM_ROM_SIZE = 4 << 20, PALM_RAM_SIZE = 16 << 20,   // the most any has
 };
 
-enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_V, PALM_M100, PALM_M130, PALM_VISOR, PALM_MODELS };
+enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_V, PALM_M100, PALM_M130, PALM_VISOR, PALM_IIIC, PALM_MODELS };
+
+enum PalmScreen { PALM_GREY /* the DragonBall itself */, PALM_S1D13706, PALM_SED1375 };
 
 struct PalmModel {
 	const char* key;    // as the core's option has it
@@ -38,8 +40,7 @@ struct PalmModel {
 	uint8_t id;         // what the buttons' pins say instead while port G's third is low (0: nothing)
 	uint8_t battery;    // the touch chip's input that is the battery
 	uint16_t charge;    // what it reads of a good one: a cell of 4.1 volts, or two fresh AAAs, each by its own divider
-	bool plain;         // its system starts with plain numbers for the digitiser, not ones measured for it
-	bool colour;        // an S1D13706 works its screen, else the DragonBall itself
+	uint8_t screen;     // what works its screen
 };
 extern const struct PalmModel palmModels[PALM_MODELS];
 
@@ -49,8 +50,9 @@ struct PalmRom {
 	enum PalmModelId model;
 	uint8_t version;    // which of the model's: memory and states go with the ROM they were made with
 	const char* file;   // what it is usually called
+	bool plain;         // it starts with plain numbers for the digitiser, not ones measured for it
 };
-enum { PALM_ROMS = 17 };
+enum { PALM_ROMS = 19 };
 extern const struct PalmRom palmRoms[PALM_ROMS];
 
 // The buttons
@@ -98,6 +100,7 @@ struct PalmLoader {
 
 struct Palm {
 	enum PalmModelId model;
+	bool plain;         // (its ROM's)
 	uint8_t version;     // its ROM, as palmRoms has it
 	struct PalmInput input;
 	struct PalmState m;
