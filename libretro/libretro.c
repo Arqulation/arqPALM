@@ -4,6 +4,7 @@
 #include "libretro.h"
 #include "files.h"
 #include "options.h"
+#include "palm/keep.h"
 #include "palm/palm.h"
 
 #include <dirent.h>
@@ -22,6 +23,11 @@ static retro_log_printf_t logger;
 
 static struct Palm palm;
 static bool loaded;
+static struct PalmFiles files;       // the game's: a reset starts it again
+static struct PalmKeep keep;
+static char keepPath[4096];          // where its memory is kept; empty: nowhere
+static bool keepFailed;
+static void writeKeep(void);
 
 // --- The options
 
@@ -210,6 +216,9 @@ void retro_run(void) {
 	}
 	readInput();
 	palmRunFrame(&palm);
+	if (keepPath[0] && palmKeepStep(&keep, &palm)) {
+		writeKeep();
+	}
 	audio_batch_cb(palm.samples, PALM_FRAME_TICKS);
 	video_cb(withStylus(), PALM_WIDTH, pictureHeight(), PALM_WIDTH * sizeof(uint32_t));
 }
@@ -323,6 +332,67 @@ static void addData(struct PalmFiles* files, const char* path) {
 	}
 }
 
+// --- The machine's memory, in the save folder: named after the game, and the model, whose memories aren't alike
+
+static void setKeepPath(const char* game) {
+	const char* folder = NULL;
+	keepPath[0] = 0;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder) || !folder || !*folder) {
+		return;
+	}
+	const char* const slash = strrchr(game, '/');
+	const char* const name = slash ? slash + 1 : game;
+	const char* const dot = strrchr(name, '.');
+	int const length = dot && dot != name ? (int) (dot - name) : (int) strlen(name);
+	if (snprintf(keepPath, sizeof(keepPath), "%s/%.*s.%s.ram", folder, length, name, palmModels[palm.model].key) >= (int) sizeof(keepPath) - 8) {
+		keepPath[0] = 0;
+	}
+}
+
+static void writeKeep(void) {
+	size_t size = 0;
+	uint8_t* const data = keepPath[0] ? palmKeepFile(&keep, &palm, (uint64_t) time(NULL), &size) : NULL;
+	if (!data) {
+		return;
+	}
+	// (Whole or not at all: the old one stays until the new one is written)
+	char other[sizeof(keepPath) + 8];
+	snprintf(other, sizeof(other), "%s.new", keepPath);
+	FILE* const f = fopen(other, "wb");
+	bool good = f && fwrite(data, 1, size, f) == size;
+	good = f && !fclose(f) && good;
+	good = good && !rename(other, keepPath);
+	free(data);
+	if (!good) {
+		remove(other);
+		keep.unsaved = true;
+		if (!keepFailed) {
+			arqLoadError(environ_cb, logger, "arqPALM", "the Palm's memory can't be saved in the save folder");
+		}
+	}
+	keepFailed = !good;
+}
+
+// The machine as it was left; false when there is nothing to go on from
+static bool readKeep(void) {
+	size_t size = 0;
+	uint8_t* const data = keepPath[0] ? arqReadFile(keepPath, &size) : NULL;
+	if (!data) {
+		return false;
+	}
+	bool good = palmKeepRead(&palm, data, size, (uint64_t) time(NULL));
+	free(data);
+	good = good && (!files.count || palmStart(&palm, &files) >= 0);
+	if (!good) {
+		char other[sizeof(keepPath) + 8];
+		snprintf(other, sizeof(other), "%s.bad", keepPath);
+		rename(keepPath, other);
+		arqLoadError(environ_cb, logger, "arqPALM", "the Palm didn't start from its saved memory, which is kept as .ram.bad: it starts anew");
+		palmPower(&palm);
+	}
+	return good;
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
@@ -340,21 +410,24 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	palmPower(&palm);
+	setKeepPath(game && game->path ? game->path : "arqPALM");
 	if (game && game->data) {
-		struct PalmFiles files;
 		if (!palmFilesRead(&files, game->data, game->size) || files.program < 0) {
 			arqLoadError(environ_cb, logger, "arqPALM", files.count ? "there is no program in it, only data for one" : "it isn't a Palm program");
 			palmFilesFree(&files);
 			return false;
 		}
 		addData(&files, game->path);
+	}
+	bool const resumed = readKeep();
+	if (files.count && !resumed) {
 		palm.time = timeNow();
 		int const refused = palmInstall(&palm, &files);
-		palmFilesFree(&files);
 		if (refused) {
 			arqLoadError(environ_cb, logger, "arqPALM", refused < 0 ? "the system didn't start" : "the system hadn't room for all of it");
 		}
 		if (refused < 0) {
+			palmFilesFree(&files);
 			return false;
 		}
 	}
@@ -369,8 +442,26 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 	return false;
 }
 
-void retro_unload_game(void) { loaded = false; }
-void retro_reset(void) { palmReset(&palm); }
+void retro_unload_game(void) {
+	if (loaded) {
+		if (keepPath[0]) {
+			palmLeave(&palm);
+			if (palmKeepAll(&keep, &palm)) {
+				writeKeep();
+			}
+		}
+		palmKeepFree(&keep);
+		palmFilesFree(&files);
+	}
+	loaded = false;
+}
+
+void retro_reset(void) {
+	palmReset(&palm);
+	if (files.count) {
+		palmStart(&palm, &files);
+	}
+}
 
 size_t retro_serialize_size(void) { return loaded ? palmStateSize(&palm) + sizeof(stylus) : 0; }
 

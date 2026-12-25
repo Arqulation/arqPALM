@@ -76,6 +76,10 @@ struct DbWindow { uint32_t base, size; uint8_t wait; bool on, readOnly; };
 struct DbMap { struct DbWindow a[2], b[2], c[2], d[2]; bool bootEverywhere; };
 
 void dbReset(struct DbState* s, bool power);
+// The clock, which goes on while the rest is off: hours, minutes, seconds as the chip has them, and its count of days
+void dbClockGet(const struct DbState* s, uint8_t clock[6]);
+// ... as it is this many seconds later
+void dbClockSet(struct DbState* s, const uint8_t clock[6], uint64_t later);
 uint16_t dbRead(struct DbState* s, const struct DbBoard* board, uint32_t offset, bool upper, bool lower);
 void dbWrite(struct DbState* s, const struct DbBoard* board, uint32_t offset, uint16_t data, bool upper, bool lower);
 // Everything due by now

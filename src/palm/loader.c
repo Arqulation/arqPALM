@@ -334,6 +334,10 @@ static int pass(struct Palm* palm, const struct PalmFiles* files, bool start) {
 	return l.step == OVER ? l.failed : -1;
 }
 
+int palmStart(struct Palm* palm, const struct PalmFiles* files) {
+	return pass(palm, files, true);
+}
+
 int palmInstall(struct Palm* palm, const struct PalmFiles* files) {
 	// With its memory just cleared the system starts its introduction, which isn't left until all of it is gone through.
 	// After a reset it isn't new any more, and starts its launcher.

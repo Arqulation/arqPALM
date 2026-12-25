@@ -1,0 +1,36 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef PALM_KEEP_H
+#define PALM_KEEP_H
+
+// A Palm's memory is its disk: programs, their records and scores are all in it, and a battery keeps it. Here it is
+// kept as a file, packed page by page, so that nothing long has to be done at once while a game runs.
+#include "palm.h"
+
+enum { PALM_PAGE = 0x10000, PALM_PAGES = PALM_RAM_SIZE / PALM_PAGE };
+
+struct PalmKeep {
+	uint8_t* packed[PALM_PAGES];
+	uint32_t size[PALM_PAGES], sum[PALM_PAGES];
+	unsigned at;        // the page looked at next
+	bool known;         // every page has been looked at once
+	bool changed;       // one of this round had changed
+	bool unsaved;       // the pages differ from the file last written
+};
+
+void palmKeepFree(struct PalmKeep* keep);
+// Looks at one page, once a frame. True when a whole round found nothing changed since the round before, so the pages
+// belong together, and they aren't in the file yet.
+bool palmKeepStep(struct PalmKeep* keep, const struct Palm* palm);
+// All pages at once; true when they aren't in the file yet
+bool palmKeepAll(struct PalmKeep* keep, const struct Palm* palm);
+// The file's contents, in memory the caller frees; now is the time of the host, in seconds. NULL without memory for it.
+uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t now, size_t* size);
+// Memory from such a file, into a machine just switched on, which starts from it as after its reset button. Its clock
+// has gone on. False, with nothing changed, when the file isn't whole or is another model's.
+bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t now);
+// Goes to the launcher, as its button does: programs save what they have to when they are left
+void palmLeave(struct Palm* palm);
+
+#endif

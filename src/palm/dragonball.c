@@ -537,6 +537,22 @@ void dbRun(struct DbState* s, const struct DbBoard* board) {
 
 // --- The registers
 
+void dbClockGet(const struct DbState* s, uint8_t clock[6]) {
+	memcpy(clock, s->r + RTCTIME, 4);
+	memcpy(clock + 4, s->r + DAYR, 2);
+}
+
+void dbClockSet(struct DbState* s, const uint8_t clock[6], uint64_t later) {
+	uint64_t const all = (clock[0] & 0x1f) * 3600u + (clock[1] & 0x3f) * 60u + (clock[3] & 0x3f) + later;
+	uint32_t const second = (uint32_t) (all % 86400);
+	uint64_t const day = (clock[4] << 8 | clock[5]) + all / 86400;
+	s->r[RTCTIME] = (uint8_t) (second / 3600);
+	s->r[RTCTIME + 1] = (uint8_t) (second / 60 % 60);
+	s->r[RTCTIME + 2] = 0;
+	s->r[RTCTIME + 3] = (uint8_t) (second % 60);
+	set(s, DAYR, (uint16_t) (day & 0x1ff));
+}
+
 uint16_t dbRead(struct DbState* s, const struct DbBoard* board, uint32_t offset, bool upper, bool lower) {
 	offset &= DB_REGISTERS - 2;
 	if (offset >= 0x500 && offset < 0x900) {

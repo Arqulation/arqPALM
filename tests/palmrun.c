@@ -18,7 +18,10 @@
 //   TIME=n      what its clock is set to with a game: seconds since the start of 1904
 //   CALLS=n     the first n calls the program itself makes of the system: the tick, the call, where from, and the words
 //               on the stack (from frame CALLSFROM on; a run of the same call from the same place once)
+//   KEEP=file   its memory: gone on from when it is there, and written at the end, once the program was left
+//   LATER=n     how many seconds have passed since
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
+#include "palm/keep.h"
 #include "palm/palm.h"
 
 #include <stdio.h>
@@ -188,7 +191,17 @@ int main(int argc, char** argv) {
 			palmFilesAdd(&files, game, more);
 		}
 		palm.time = getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0;
-		int const refused = some ? palmInstall(&palm, &files) : -2;
+		size_t kept = 0;
+		static uint8_t memory[32 << 20];
+		if (getenv("KEEP") && (f = fopen(getenv("KEEP"), "rb"))) {
+			kept = fread(memory, 1, sizeof(memory), f);
+			fclose(f);
+		}
+		bool const resumed = kept && palmKeepRead(&palm, memory, kept, 1000 + (uint64_t) (getenv("LATER") ? atoll(getenv("LATER")) : 0));
+		if (kept) {
+			printf("memory of %zu bytes %s\n", kept, resumed ? "gone on from" : "refused");
+		}
+		int const refused = resumed ? palmStart(&palm, &files) : some ? palmInstall(&palm, &files) : -2;
 		printf("%d databases, program %d, refused %d, tick %llu\n", files.count, files.program, refused, (unsigned long long) palm.m.db.tick);
 		palmFilesFree(&files);
 	}
@@ -223,6 +236,19 @@ int main(int argc, char** argv) {
 	if (getenv("CPU")) {
 		palmCpuShow();
 		showCalls();
+	}
+	if (getenv("KEEP")) {
+		static struct PalmKeep keep;
+		size_t kept = 0;
+		palmLeave(&palm);
+		palmKeepAll(&keep, &palm);
+		uint8_t* const memory = palmKeepFile(&keep, &palm, 1000, &kept);
+		if (memory && (f = fopen(getenv("KEEP"), "wb"))) {
+			fwrite(memory, 1, kept, f);
+			fclose(f);
+		}
+		free(memory);
+		palmKeepFree(&keep);
 	}
 	uint32_t const ramSize = palmModels[palm.model].ramSize;
 	if (getenv("DUMP") && (f = fopen(getenv("DUMP"), "wb"))) {

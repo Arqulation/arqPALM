@@ -105,6 +105,8 @@ void palmRunFrame(struct Palm* palm);
 // From power on: the system starts, takes the game's databases and starts its program. The number of things it refused,
 // -1 when it never got that far
 int palmInstall(struct Palm* palm, const struct PalmFiles* files);
+// The same after a reset, with its memory as it was: only what isn't there yet is put in
+int palmStart(struct Palm* palm, const struct PalmFiles* files);
 uint16_t palmWindowRead(struct Palm* palm, uint32_t address);
 void palmWindowWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, bool lower);
 // The printed strip under the screen, PALM_SILK lines (strip.c)
