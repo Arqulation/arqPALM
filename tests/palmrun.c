@@ -14,6 +14,7 @@
 //   PEEK="253,1 *16c+a,18"  memory to print after each frame that changed it: address,bytes, or an offset from the
 //               address held at *address (all in hexadecimal); up to eight
 //   GAME=file   a .prc, a .pdb or a .zip of them, put in and started before the first frame
+//   DATA=file   another file of the same game
 //   TIME=n      what its clock is set to with a game: seconds since the start of 1904
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
 #include "palm/palm.h"
@@ -71,6 +72,24 @@ static uint8_t ramByte(uint32_t address) {
 	return address < palmModels[palm.model].ramSize ? palmRead(&palm, address & ~1u, true, true) >> (address & 1 ? 0 : 8) & 0xff : 0;
 }
 
+// The system's calls being made, by the addresses on the stack they return to: the innermost first
+static void showCalls(void) {
+	uint32_t const top = palmCpuStack();
+	for (uint32_t at = top; at < top + 0x400 && at + 4 < palmModels[palm.model].ramSize; at += 2) {
+		uint32_t back = 0;
+		for (uint32_t i = 0; i < 4; i++) {
+			back = back << 8 | ramByte(at + i);
+		}
+		uint32_t const rom = palmModels[palm.model].rom, where = back - 4;
+		if ((back & 1) || back < 0x100 || (back >= palmModels[palm.model].ramSize && back - rom >= PALM_ROM_SIZE)) {
+			continue;
+		}
+		if (palmRead(&palm, where, true, true) == 0x4e4f) {
+			printf("called %04x from %08x\n", palmRead(&palm, where + 2, true, true), (unsigned) where);
+		}
+	}
+}
+
 static void peek(const char* p, int frame) {
 	static uint32_t before[8];
 	for (int n = 0, used; n < 8 && p && *p; n++) {
@@ -123,6 +142,11 @@ int main(int argc, char** argv) {
 		fclose(f);
 		struct PalmFiles files;
 		bool const some = palmFilesRead(&files, game, gameSize);
+		if (getenv("DATA") && (f = fopen(getenv("DATA"), "rb"))) {
+			size_t const more = fread(game, 1, sizeof(game), f);
+			fclose(f);
+			palmFilesAdd(&files, game, more);
+		}
 		palm.time = getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0;
 		int const refused = some ? palmInstall(&palm, &files) : -2;
 		printf("%d databases, program %d, refused %d, tick %llu\n", files.count, files.program, refused, (unsigned long long) palm.m.db.tick);
@@ -153,6 +177,7 @@ int main(int argc, char** argv) {
 	}
 	if (getenv("CPU")) {
 		palmCpuShow();
+		showCalls();
 	}
 	uint32_t const ramSize = palmModels[palm.model].ramSize;
 	if (getenv("DUMP") && (f = fopen(getenv("DUMP"), "wb"))) {

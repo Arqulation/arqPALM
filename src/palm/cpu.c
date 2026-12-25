@@ -88,6 +88,7 @@ void palmCpuRun(void) {
 }
 
 uint32_t palmCpuPc(void) { return cpu.r.pc - 4; }
+uint32_t palmCpuStack(void) { return cpu.r.a[7]; }
 
 void palmCpuShow(void) {
 	for (int i = 0; i < 8; i++) {

@@ -123,6 +123,7 @@ void palmCpuPower(struct Palm* palm);
 void palmCpuReset(void);
 void palmCpuRun(void);
 uint32_t palmCpuPc(void);
+uint32_t palmCpuStack(void);
 void palmCpuShow(void);   // its registers, printed
 size_t palmCpuStateSize(void);
 void palmCpuStateSave(uint8_t* out);

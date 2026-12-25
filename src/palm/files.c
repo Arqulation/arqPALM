@@ -148,6 +148,11 @@ static void readZip(struct PalmFiles* files, const uint8_t* data, size_t size) {
 bool palmFilesRead(struct PalmFiles* files, const uint8_t* data, size_t size) {
 	memset(files, 0, sizeof(*files));
 	files->program = -1;
+	palmFilesAdd(files, data, size);
+	return files->count > 0;
+}
+
+void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size) {
 	if (size > 22 && !memcmp(data, "PK\3\4", 4)) {
 		readZip(files, data, size);
 	} else if (size && size <= BIGGEST) {
@@ -157,7 +162,6 @@ bool palmFilesRead(struct PalmFiles* files, const uint8_t* data, size_t size) {
 		}
 		take(files, copy, size);
 	}
-	return files->count > 0;
 }
 
 void palmFilesFree(struct PalmFiles* files) {

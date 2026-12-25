@@ -21,8 +21,8 @@ enum {
 enum {
 	MemHandleToLocalID = 0xa020, MemHandleLock = 0xa021, MemHandleUnlock = 0xa022, DmCreateDatabase = 0xa041, DmFindDatabase = 0xa045,
 	DmSetDatabaseInfo = 0xa047, DmOpenDatabase = 0xa049, DmCloseDatabase = 0xa04a, DmSetRecordInfo = 0xa051, DmNewRecord = 0xa055,
-	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysUIAppSwitch = 0xa0a7,
-	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, PenCalibrate = 0xa271,
+	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysReset = 0xa08c, SysUIAppSwitch = 0xa0a7,
+	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, TimHandleInterrupt = 0xa0fb, PenCalibrate = 0xa271,
 };
 
 static const uint16_t code[] = {
@@ -72,7 +72,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 #define CALL_(number, kinds, ...) call(l, number, kinds, (const uint32_t[]) { __VA_ARGS__ })
 
 enum Step {
-	START, SET_CLOCK, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
+	START, SET_CLOCK, KEEP_DATE, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
 	ITEM_SET, CLOSED, ALL, STARTED, OVER,
 };
 
@@ -100,11 +100,17 @@ static void advance(struct Palm* palm) {
 			return;
 		case SET_CLOCK:
 			// Before any game is there: every program is told of a new time, and some start playing whatever they are told
-			l->step = l->start ? FIND : CALIBRATE;
 			if (!palm->time || l->start) {
+				l->step = l->start ? FIND : CALIBRATE;
 				break;
 			}
+			l->step = KEEP_DATE;
 			CALL_(TimSetSeconds, "l", palm->time);
+			return;
+		case KEEP_DATE:
+			// The clock's chip has no years: the system writes the day down where a reset leaves it, but only now and then
+			l->step = CALIBRATE;
+			CALL_(TimHandleInterrupt, "b", 1);
 			return;
 		case CALIBRATE:
 			// The digitiser set up, or the system asks for that before anything else: two touched points and where they were
@@ -253,7 +259,12 @@ static void advance(struct Palm* palm) {
 			return;
 		case ALL:
 			l->step = STARTED;
-			if (l->start && files->program >= 0 && l->ids[files->program]) {
+			if (!l->start) {
+				l->step = OVER;
+				CALL_(SysReset, "", 0);
+				return;
+			}
+			if (files->program >= 0 && l->ids[files->program]) {
 				CALL_(SysUIAppSwitch, "wlwl", 0, l->ids[files->program], 0, 0);
 				return;
 			}
@@ -325,12 +336,11 @@ static int pass(struct Palm* palm, const struct PalmFiles* files, bool start) {
 
 int palmInstall(struct Palm* palm, const struct PalmFiles* files) {
 	// With its memory just cleared the system starts its introduction, which isn't left until all of it is gone through.
-	// After the reset button it isn't new any more, and starts its launcher.
+	// After a reset it isn't new any more, and starts its launcher.
 	int const refused = pass(palm, files, false);
 	if (refused < 0) {
 		return refused;
 	}
-	palmReset(palm);
 	int const again = pass(palm, files, true);
 	return again < 0 ? again : refused;
 }

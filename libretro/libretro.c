@@ -272,6 +272,57 @@ static uint32_t timeNow(void) {
 	return (uint32_t) ((year * 365 + (year + 3) / 4 + t->tm_yday) * 86400ll + t->tm_hour * 3600 + t->tm_min * 60 + (t->tm_sec > 59 ? 59 : t->tm_sec));
 }
 
+// Some games come as two files, "Name (USA) (LoRes).zip" and "Name (USA) (Data).zip": the second belongs to the first when
+// the names before the brackets are the same and each of its other tags is one of the game's. Its colours may be told
+// apart where the game's aren't: these machines take the coloured one.
+static bool belongs(const char* data, const char* game) {
+	const char* const tags = strstr(data, " (");
+	if (!tags || !strstr(data, "(Data)") || strstr(game, "(Data)") || strncmp(data, game, (size_t) (tags - data) + 2)) {
+		return false;
+	}
+	for (const char* t = strchr(tags, '('); t; t = strchr(t + 1, '(')) {
+		const char* const end = strchr(t, ')');
+		size_t const length = end ? (size_t) (end - t) + 1 : strlen(t);
+		char tag[128];
+		if (length >= sizeof(tag)) {
+			return false;
+		}
+		memcpy(tag, t, length);
+		tag[length] = 0;
+		bool const coloured = !strcmp(tag, "(Color)") && !strstr(game, "(BW)") && !strstr(game, "Greyscale)");
+		if (strcmp(tag, "(Data)") && !coloured && !strstr(game, tag)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void addData(struct PalmFiles* files, const char* path) {
+	const char* const slash = path ? strrchr(path, '/') : NULL;
+	if (!slash) {
+		return;
+	}
+	char other[4096];
+	snprintf(other, sizeof(other), "%.*s", (int) (slash - path), path);
+	DIR* const folder = opendir(*other ? other : "/");
+	for (const struct dirent* e; folder && (e = readdir(folder));) {
+		if (belongs(e->d_name, slash + 1) && snprintf(other, sizeof(other), "%.*s/%s", (int) (slash - path), path, e->d_name) < (int) sizeof(other)) {
+			size_t size = 0;
+			uint8_t* const data = arqReadFile(other, &size);
+			if (data) {
+				palmFilesAdd(files, data, size);
+				if (logger) {
+					logger(RETRO_LOG_INFO, "arqPALM: with %s\n", e->d_name);
+				}
+			}
+			free(data);
+		}
+	}
+	if (folder) {
+		closedir(folder);
+	}
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
@@ -296,6 +347,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			palmFilesFree(&files);
 			return false;
 		}
+		addData(&files, game->path);
 		palm.time = timeNow();
 		int const refused = palmInstall(&palm, &files);
 		palmFilesFree(&files);

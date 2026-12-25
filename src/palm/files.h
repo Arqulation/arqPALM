@@ -26,6 +26,8 @@ struct PalmFiles {
 
 // Every database in a file or a zip; false when there is none
 bool palmFilesRead(struct PalmFiles* files, const uint8_t* data, size_t size);
+// Those of another file of the same game, after them
+void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size);
 void palmFilesFree(struct PalmFiles* files);
 
 // One record or resource: where its data is, and its size
