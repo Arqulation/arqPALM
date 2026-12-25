@@ -11,14 +11,15 @@
 #define M500_KEYS { { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }
 
 const struct PalmModel palmModels[PALM_MODELS] = {
-	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, true },
-	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, true },
-	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, false },
-	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, false },
-	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_B, { 0x02, 0x08, 0x40 },
-		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, false },
-	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, true },
-	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 2, 3000, false },
+	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, false, true },
+	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, false, true },
+	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, false, false },
+	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, true, false },
+	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_B, DB_PORT_B, DB_PORT_B }, { 0x02, 0x08, 0x40 },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, false, false },
+	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, false, true },
+	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_D, DB_PORT_G, DB_PORT_G }, { 0x08, 0x10, 0x08 },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3 }, { PALM_APP4, PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0, 2, 3000, false, false },
 };
 
 const struct PalmRom palmRoms[PALM_ROMS] = {
@@ -186,11 +187,15 @@ static uint16_t touchValue(const struct Palm* palm, unsigned channel) {
 	if (channel == palmModels[palm->model].battery) {
 		return palmModels[palm->model].charge;
 	}
-	switch (channel) {
 	// Where it is touched, down and across: exactly what the system's own numbers for a digitiser not yet set up (an
-	// offset of 18 and 20, a scale of 252 and 185 in 256) turn into that dot, so nobody has to set it up
-	case 1: return input->pen ? (uint16_t) ((256 - 18 - (input->penY * 256 + 128) / 252) << 4 | 8) : 0;
-	case 5: return input->pen ? (uint16_t) ((256 - 20 - (input->penX * 256 + 128) / 185) << 4 | 8) : 0;
+	// offset of 18 and 20, a scale of 252 and 185 in 256; or none, in the plain ones) turn into that dot, so nobody has
+	// to set it up
+	bool const plain = palmModels[palm->model].plain;
+	int32_t const down = 256 - (plain ? input->penY : 18 + (input->penY * 256 + 128) / 252);
+	int32_t const across = 256 - (plain ? input->penX : 20 + (input->penX * 256 + 128) / 185);
+	switch (channel) {
+	case 1: return input->pen ? (uint16_t) (down > 255 ? 4095 : down << 4 | 8) : 0;
+	case 5: return input->pen ? (uint16_t) (across > 255 ? 4095 : across << 4 | 8) : 0;
 	case 6: return 0;
 	default: return 2048;
 	}
@@ -232,10 +237,10 @@ static uint8_t keys(const struct Palm* palm) {
 	if (model->id && !(dbOutputs(&palm->m.db, DB_PORT_G) & 4)) {
 		return (uint8_t) ~model->id;
 	}
-	uint8_t const chosen = (uint8_t) ~dbOutputs(&palm->m.db, (enum DbPort) model->rowPort);
 	uint8_t p = 0xff;
 	for (int row = 0; row < 3; row++) {
-		for (int i = 0; i < 4 && (chosen & model->rows[row]); i++) {
+		bool const chosen = !(dbOutputs(&palm->m.db, (enum DbPort) model->rowPorts[row]) & model->rows[row]);
+		for (int i = 0; i < 4 && chosen; i++) {
 			if (palm->m.input.buttons & model->keys[row][i]) {
 				p &= (uint8_t) ~(1 << i);
 			}
