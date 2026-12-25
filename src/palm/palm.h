@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "dragonball.h"
+#include "files.h"
 #include "s1d13706.h"
 
 enum {
@@ -63,12 +64,26 @@ struct PalmState {
 	int32_t hum;           // the sound's average, which a speaker doesn't give
 };
 
+// Putting a game into the running system (loader.c)
+enum { PALM_WINDOW = 0x60000000, PALM_WINDOW_SIZE = 0x400 };
+struct PalmLoader {
+	uint8_t window[PALM_WINDOW_SIZE];   // code and words the processor reads, where nothing else answers
+	const struct PalmFiles* files;
+	uint32_t ids[PALM_FILES_MOST];
+	int step, file, failed;
+	bool start;   // the program, once everything is in
+	uint32_t database, handle, info;
+	unsigned item, record;
+	struct PalmItem now;
+};
+
 struct Palm {
 	enum PalmModelId model;
 	struct PalmInput input;
 	struct PalmState m;
 	struct DbMap map;    // made from the chip selects
 	struct DbBoard board;
+	struct PalmLoader* loader;   // only while a game is put in
 	int sample;          // of this frame, the next
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
 	int16_t samples[PALM_FRAME_TICKS * 2];   // a stereo pair for each tick of the crystal
@@ -86,6 +101,11 @@ void palmPower(struct Palm* palm);
 // The reset button on its back: the memory stays
 void palmReset(struct Palm* palm);
 void palmRunFrame(struct Palm* palm);
+// From power on: the system starts, takes the game's databases and starts its program. The number of things it refused,
+// -1 when it never got that far
+int palmInstall(struct Palm* palm, const struct PalmFiles* files);
+uint16_t palmWindowRead(struct Palm* palm, uint32_t address);
+void palmWindowWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, bool lower);
 // The printed strip under the screen, PALM_SILK lines (strip.c)
 void palmDrawStrip(uint32_t* strip);
 

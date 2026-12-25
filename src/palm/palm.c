@@ -82,6 +82,9 @@ static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FR
 
 static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 	uint16_t data = 0;
+	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && palm->loader) {
+		return palmWindowRead(palm, address);
+	}
 	if (address >= REGISTERS) {
 		data = dbRead(&palm->m.db, &palm->board, address - REGISTERS, upper, lower);
 	} else if (hasColour(palm) && in(&palm->map.b[0], address)) {
@@ -119,6 +122,10 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 		put(palm->ram + address, data, upper, lower);
 		return;
 	}
+	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && palm->loader) {
+		palmWindowWrite(palm, address, data, upper, lower);
+		return;
+	}
 	if (address < REGISTERS && hasColour(palm) && in(&palm->map.b[0], address)) {
 		uint32_t const at = address - palm->map.b[0].base;
 		if (at & S1D_SELECT) {
@@ -149,8 +156,10 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 static uint16_t touchValue(const struct Palm* palm, unsigned channel) {
 	const struct PalmInput* const input = &palm->m.input;
 	switch (channel) {
-	case 1: return input->pen ? (uint16_t) (3700 - input->penY * 15) : 0;   // where it is touched, down
-	case 5: return input->pen ? (uint16_t) (3700 - input->penX * 21) : 0;   // and across
+	// Where it is touched, down and across: exactly what the system's own numbers for a digitiser not yet set up (an
+	// offset of 18 and 20, a scale of 252 and 185 in 256) turn into that dot, so nobody has to set it up
+	case 1: return input->pen ? (uint16_t) ((256 - 18 - (input->penY * 256 + 128) / 252) << 4 | 8) : 0;
+	case 5: return input->pen ? (uint16_t) ((256 - 20 - (input->penX * 256 + 128) / 185) << 4 | 8) : 0;
 	case 2: return 1680;   // the battery, a quarter of it against 2.5 volts: 4.1 volts
 	case 6: return 0;
 	default: return 2048;

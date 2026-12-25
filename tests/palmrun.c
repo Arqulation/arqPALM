@@ -13,6 +13,7 @@
 //               and at which frame
 //   PEEK="253,1 *16c+a,18"  memory to print after each frame that changed it: address,bytes, or an offset from the
 //               address held at *address (all in hexadecimal); up to eight
+//   GAME=file   a .prc, a .pdb or a .zip of them, put in and started before the first frame
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
 #include "palm/palm.h"
 
@@ -115,6 +116,16 @@ int main(int argc, char** argv) {
 		seenLeft = atol(getenv("SEEN"));
 	}
 	palmPower(&palm);
+	if (getenv("GAME") && (f = fopen(getenv("GAME"), "rb"))) {
+		static uint8_t game[64 << 20];
+		size_t const gameSize = fread(game, 1, sizeof(game), f);
+		fclose(f);
+		struct PalmFiles files;
+		bool const some = palmFilesRead(&files, game, gameSize);
+		int const refused = some ? palmInstall(&palm, &files) : -2;
+		printf("%d databases, program %d, refused %d, tick %llu\n", files.count, files.program, refused, (unsigned long long) palm.m.db.tick);
+		palmFilesFree(&files);
+	}
 	uint8_t* const state = malloc(palmStateSize(&palm));
 	uLong pictures = crc32(0, NULL, 0), sound = pictures, last = 0;
 	int const frames = atoi(argv[2]);
