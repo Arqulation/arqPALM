@@ -15,11 +15,11 @@ const struct PalmModel palmModels[PALM_MODELS] = {
 	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
 	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
 	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
-	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_B, DB_PORT_B, DB_PORT_B }, { 0x02, 0x08, 0x40 },
+	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_B, DB_PORT_B, DB_PORT_B }, { 0x01, 0x08, 0x40 },
 		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, PALM_GREY },
 	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
 	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_D, DB_PORT_G, DB_PORT_G }, { 0x08, 0x10, 0x08 },
-		{ { PALM_APP1, PALM_APP2, PALM_APP3 }, { PALM_APP4, PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0, 2, 3000, PALM_GREY },
+		{ { PALM_POWER, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_APP1, PALM_APP2, PALM_APP3 } }, 0, 2, 3000, PALM_GREY },
 	[PALM_IIIC] = { "iiic", "Palm IIIc", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_C, DB_PORT_C, DB_PORT_C }, { 0x01, 0x02, 0x04 },
 		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0x09, 2, 2300, PALM_SED1375 },
 };
