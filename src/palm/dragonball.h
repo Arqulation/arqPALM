@@ -5,7 +5,8 @@
 #define ARQ_PALM_DRAGONBALL_H
 
 // The DragonBall VZ (Motorola's MC68VZ328): what is on the chip around its 68000. Written from the MC68VZ328 User's
-// Manual, its addendum and its list of errata.
+// Manual, its addendum and its list of errata. The DragonBall EZ (MC68EZ328, from its own manual) is the same chip with
+// less on it: one timer, one UART, one sound output and one serial unit for its peripherals, each where the VZ has them.
 //
 // Two clocks run it. CLK32 is the 32.768 kHz crystal, always there: the time of day, the real-time interrupts and the
 // watchdog count its ticks. SYSCLK is made from it by the PLL, a whole number of clocks to a tick, and stops while the
@@ -15,6 +16,7 @@
 #include <stdint.h>
 
 enum { DB_REGISTERS = 0x1000 };
+enum DbChip { DB_VZ, DB_EZ };
 
 // The ports, in the order of their registers
 enum DbPort { DB_PORT_A, DB_PORT_B, DB_PORT_C, DB_PORT_D, DB_PORT_E, DB_PORT_F, DB_PORT_G, DB_PORT_J, DB_PORT_K, DB_PORT_M, DB_PORTS };
@@ -27,6 +29,7 @@ struct DbTimer {
 };
 
 struct DbState {
+	uint8_t chip;
 	uint8_t r[DB_REGISTERS];   // the registers, as they were written, big-endian
 	uint64_t clock;       // clocks since power-on, at SYSCLK's rate even while that is stopped
 	uint64_t slept;       // of those, how many it was stopped for
@@ -75,7 +78,9 @@ struct DbBoard {
 struct DbWindow { uint32_t base, size; uint8_t wait; bool on, readOnly; };
 struct DbMap { struct DbWindow a[2], b[2], c[2], d[2]; bool bootEverywhere; };
 
-void dbReset(struct DbState* s, bool power);
+void dbReset(struct DbState* s, enum DbChip chip, bool power);
+// What its own screen controller shows of the memory, for a panel of greys
+void dbDraw(const struct DbState* s, const uint8_t* ram, uint32_t ramSize, uint32_t* out, unsigned width, unsigned height, unsigned pitch);
 // The clock, which goes on while the rest is off: hours, minutes, seconds as the chip has them, and its count of days
 void dbClockGet(const struct DbState* s, uint8_t clock[6]);
 // ... as it is this many seconds later

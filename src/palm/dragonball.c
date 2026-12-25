@@ -17,6 +17,8 @@ enum {
 	TCTL = 0x600, TPRER = 0x602, TCMP = 0x604, TCR = 0x606, TCN = 0x608, TSTAT = 0x60a, TIMER_SIZE = 0x10,
 	SPIRXD = 0x700, SPITXD = 0x702, SPICONT1 = 0x704, SPIINTCS = 0x706, SPITEST = 0x708,
 	SPIDATA2 = 0x800, SPICONT2 = 0x802,
+	LSSA = 0xa00, LVPW = 0xa05, LXMAX = 0xa08, LYMAX = 0xa0a, LPICF = 0xa20, LPOLCF = 0xa21, LPXCD = 0xa25, LCKCON = 0xa27, LPOSR = 0xa2d,
+	LGPMR = 0xa33,
 	UART1 = 0x900, UART2 = 0x910, USTCNT = 0, UBAUD = 2, URX = 4, UTX = 6, HMARK = 0x91c,
 	RTCTIME = 0xb00, RTCALRM = 0xb04, WATCHDOG = 0xb0a, RTCCTL = 0xb0c, RTCISR = 0xb0e, RTCIENR = 0xb10, STPWCH = 0xb12,
 	DAYR = 0xb1a, DAYALRM = 0xb1c,
@@ -34,8 +36,18 @@ static inline uint16_t get(const struct DbState* s, uint32_t at) { return (uint1
 static inline uint32_t get32(const struct DbState* s, uint32_t at) { return (uint32_t) get(s, at) << 16 | get(s, at + 2); }
 static inline void set(struct DbState* s, uint32_t at, uint16_t value) { s->r[at] = (uint8_t) (value >> 8); s->r[at + 1] = (uint8_t) value; }
 
-void dbReset(struct DbState* s, bool power) {
-	static const struct { uint16_t at, value; } resets[] = {
+struct Reset { uint16_t at, value; };
+
+void dbReset(struct DbState* s, enum DbChip chip, bool power) {
+	static const struct Reset ez[] = {
+		{ SCR, 0x1c00 }, { IDR, 0x4500 }, { CSD, 0x0200 }, { EMUCS, 0x0060 },
+		{ PLLCR, 0x2420 }, { PLLFSR, 0x0123 }, { PCTLR - 1, 0x001f }, { IMR, 0x00ff }, { IMR + 2, 0xffff },
+		{ 0x402, 0xff00 }, { 0x40a, 0xffff }, { 0x412, 0xffff }, { 0x41a, 0xfff0 }, { 0x422, 0xffff }, { 0x42a, 0xff00 },
+		{ 0x432, 0x3d08 }, { PWMC1, 0x0020 }, { PWMP1, 0xfe00 }, { TCMP, 0xffff }, { UART1 + UBAUD, 0x003f },
+		{ LPXCD - 1, 0x0000 }, { LVPW - 1, 0x00ff }, { LXMAX, 0x03f0 }, { LYMAX, 0x01ff }, { 0xa1c, 0x0101 }, { 0xa1e, 0x007f }, { 0xa28, 0x00ff },
+		{ 0xa30, 0x00b9 }, { LGPMR - 1, 0x0084 }, { WATCHDOG, 0x0001 },
+	};
+	static const struct Reset vz[] = {
 		{ SCR, 0x1c00 }, { IDR, 0x5600 }, { IODCR, 0x1fff },
 		{ CSA, 0x00b0 }, { CSD, 0x0200 }, { EMUCS, 0x0060 }, { CSCTRL2, 0x1000 }, { CSCTRL3, 0x9c00 },
 		{ PLLCR, 0x24b3 }, { PLLFSR, 0x0347 }, { PCTLR - 1, 0x001f },
@@ -67,7 +79,9 @@ void dbReset(struct DbState* s, bool power) {
 		s->clock = clock;
 		s->tickAt = tickAt;
 	}
-	for (unsigned i = 0; i < sizeof(resets) / sizeof(*resets); i++) {
+	s->chip = (uint8_t) chip;
+	const struct Reset* const resets = chip == DB_EZ ? ez : vz;
+	for (unsigned i = 0; i < (chip == DB_EZ ? sizeof(ez) : sizeof(vz)) / sizeof(struct Reset); i++) {
 		set(s, resets[i].at, resets[i].value);
 	}
 	memset(s->pins, 0xff, sizeof(s->pins));
@@ -233,7 +247,9 @@ struct DbMap dbMap(const struct DbState* s) {
 		unsigned const waits = select >> 4 & 7;
 		for (int half = 0; half < 2; half++) {
 			struct DbWindow* const w = &windows[i][half];
-			w->base = (base & ~(2 * size - 1)) + (uint32_t) half * size;
+			// (The second is the other half of the block the first is in, whichever half that is: a Vx has a first of 4 MB
+			// at an odd 4 MB)
+			w->base = (base & ~(size - 1)) ^ ((uint32_t) half * size);
 			w->size = size;
 			w->on = select & 1;
 			w->readOnly = select >> 15;
@@ -250,6 +266,39 @@ struct DbMap dbMap(const struct DbState* s) {
 	// From a reset until it is set up, the first select answers everywhere
 	map.bootEverywhere = !(get(s, CSA) & 1);
 	return map;
+}
+
+// --- The screen controller
+
+void dbDraw(const struct DbState* s, const uint8_t* ram, uint32_t ramSize, uint32_t* out, unsigned width, unsigned height, unsigned pitch) {
+	// How dark each of the sixteen greys is, in sixteenths; the panel's white and black
+	static const uint8_t density[16] = { 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+	enum { WHITE = 0xd3dacb, BLACK = 0x1c241d };
+	uint32_t greys[16];
+	for (unsigned i = 0; i < 16; i++) {
+		uint32_t c = 0;
+		for (int shift = 0; shift < 24; shift += 8) {
+			c |= (((WHITE >> shift & 0xff) * (16u - density[i]) + (BLACK >> shift & 0xff) * density[i] + 8) / 16) << shift;
+		}
+		greys[i] = c;
+	}
+	unsigned const depth = s->r[LPICF] & 3, bits = depth == 1 ? 2 : depth == 2 ? 4 : 1;
+	uint8_t const palette = s->r[LGPMR];
+	uint32_t shades[16];   // of a dot's value
+	for (unsigned i = 0; i < 16; i++) {
+		unsigned const v = i & ((1u << bits) - 1);
+		unsigned const grey = bits == 4 ? v : !v ? 0 : bits == 1 || v == 3 ? 15 : v == 1 ? palette & 15 : palette >> 4;
+		shades[i] = greys[s->r[LPOLCF] & 1 ? 15 - grey : grey];
+	}
+	uint32_t const start = get32(s, LSSA) & 0x1ffffffe, line = s->r[LVPW] * 2u;
+	unsigned const wide = get(s, LXMAX) & 0x3f0, high = (get(s, LYMAX) & 0x1ff) + 1u, offset = s->r[LPOSR] & (16 / bits - 1);
+	bool const on = s->r[LCKCON] & 0x80;
+	for (unsigned y = 0; y < height; y++) {
+		for (unsigned x = 0; x < width; x++) {
+			uint32_t const dot = (x + offset) * bits, at = start + y * line + dot / 8;
+			out[y * pitch + x] = on && x < wide && y < high && at < ramSize ? shades[ram[at] >> (8 - bits - dot % 8) & ((1u << bits) - 1)] : greys[0];
+		}
+	}
 }
 
 // --- The timers
