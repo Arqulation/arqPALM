@@ -72,7 +72,7 @@ void dbReset(struct DbState* s, enum DbChip chip, bool power) {
 		{ IMR, 0x00ff }, { IMR + 2, 0xffff }, { 0x41a, 0xff00 }, { 0x422, 0x8080 }, { 0x42a, 0xffff }, { 0x432, 0xffff }, { 0x442, 0x3f3f }, { 0x44a, 0xff02 },
 		{ TCMP, 0xffff }, { TCMP + TIMER_SIZE, 0xffff }, { WATCHDOG_KEPT, 0x0001 }, { WATCHDOG_KEPT + 2, 0xffff }, { UART1 + UBAUD, 0x003f },
 		{ LVPW - 1, 0x00ff }, { LXMAX, 0x03ff }, { LYMAX, 0x01ff }, { 0xa1c, 0x0101 }, { 0xa1e, 0x007f }, { LCKCON - 1, 0x0040 },
-		{ 0xa30, 0x00b9 }, { LGPMR_FIRST, 0x0173 },
+		{ 0xa30, 0x00b9 }, { LGPMR_FIRST, 0x1073 },
 	};
 	// The time of day isn't touched by a reset, nor what counts it
 	uint8_t time[4], day[2];
@@ -379,7 +379,7 @@ void dbDraw(const struct DbState* s, const uint8_t* ram, uint32_t ramSize, uint3
 	}
 	if (first(s) && bits == 2) {
 		// Its greys are eight, in sixteenths; which of them a dot's value is, in the order the register has them
-		static const uint8_t eight[8] = { 0, 4, 5, 8, 11, 12, 16, 16 }, places[4] = { 12, 8, 0, 4 };
+		static const uint8_t eight[8] = { 0, 4, 5, 8, 11, 12, 16, 16 }, places[4] = { 8, 12, 0, 4 };
 		uint16_t const all = get(s, LGPMR_FIRST);
 		for (unsigned i = 0; i < 4; i++) {
 			unsigned const dark = eight[all >> places[s->r[LPOLCF] & 1 ? 3 - i : i] & 7];

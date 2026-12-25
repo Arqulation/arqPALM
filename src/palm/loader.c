@@ -98,6 +98,9 @@ enum Step {
 
 static bool copyIn(struct Palm* palm, uint32_t to, const struct PalmItem* item) {
 	uint32_t const ramSize = palmModels[palm->model].ramSize;
+	if (palmModels[palm->model].chip == DB_FIRST && to - palm->map.a[1].base < ramSize) {
+		to -= palm->map.a[1].base;   // (what it hands out isn't at 0 on these)
+	}
 	if (to >= ramSize || ramSize - to < item->size) {
 		return false;
 	}
