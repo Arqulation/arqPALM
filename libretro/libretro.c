@@ -468,12 +468,15 @@ bool retro_load_game(const struct retro_game_info* game) {
 	palmPower(&palm);
 	setKeepPath(game && game->path ? game->path : "arqPALM");
 	if (game && game->data) {
-		if (!palmFilesRead(&files, game->data, game->size) || files.program < 0) {
+		// (The program may be in the second file, and only some of its data in the game's own)
+		if (palmFilesRead(&files, game->data, game->size)) {
+			addData(&files, game->path);
+		}
+		if (files.program < 0 || !files.count) {
 			arqLoadError(environ_cb, logger, "arqPALM", files.count ? "there is no program in it, only data for one" : "it isn't a Palm program");
 			palmFilesFree(&files);
 			return false;
 		}
-		addData(&files, game->path);
 	}
 	bool const resumed = readKeep();
 	if (files.count && !resumed) {

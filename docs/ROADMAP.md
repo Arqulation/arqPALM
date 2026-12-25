@@ -32,6 +32,8 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [x] A test of our own for the clock, timers, sound, sleep, serial units and greys, against the manual
       (`tests/chiptest.c`; needs no ROM)
 - [x] The app buttons and the stylus set for games: which pad button presses what
+- [ ] Memory cards: the slot of the m505, m515 and m130, for the game collections sold on cards, which are images of
+      whole cards
 - [ ] Every game to hand starts and answers input, at full speed on the slowest handheld. A recompiler only if
       measuring there says it's needed
 
