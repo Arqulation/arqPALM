@@ -24,7 +24,7 @@ enum {
 	PALM_ROM_SIZE = 4 << 20, PALM_RAM_SIZE = 16 << 20,   // the most any has
 };
 
-enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_MODELS };
+enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_V, PALM_M100, PALM_M130, PALM_VISOR, PALM_MODELS };
 
 struct PalmModel {
 	const char* key;    // as the core's option has it
@@ -34,6 +34,8 @@ struct PalmModel {
 	uint32_t system;    // where in that the system starts, after the program that starts the machine
 	uint8_t chip;       // its DragonBall
 	uint8_t rowPort, rows[3];   // the buttons' three rows: their port, and each one's pin
+	uint8_t keys[3][4];         // what is in them
+	uint8_t id;         // what the buttons' pins say instead while port G's third is low (0: nothing)
 	uint8_t battery;    // the touch chip's input that is the battery
 	bool colour;        // an S1D13706 works its screen, else the DragonBall itself
 };
@@ -46,7 +48,7 @@ struct PalmRom {
 	uint8_t version;    // which of the model's: memory and states go with the ROM they were made with
 	const char* file;   // what it is usually called
 };
-enum { PALM_ROMS = 8 };
+enum { PALM_ROMS = 17 };
 extern const struct PalmRom palmRoms[PALM_ROMS];
 
 // The buttons

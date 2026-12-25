@@ -8,10 +8,17 @@
 
 #include <string.h>
 
+#define M500_KEYS { { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }
+
 const struct PalmModel palmModels[PALM_MODELS] = {
-	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, 2, true },
-	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, 2, true },
-	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, 6, false },
+	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, true },
+	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, true },
+	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, false },
+	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, false },
+	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, DB_PORT_B, { 0x02, 0x08, 0x40 },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, false },
+	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, DB_PORT_K, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, true },
+	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, DB_PORT_F, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 2, false },
 };
 
 const struct PalmRom palmRoms[PALM_ROMS] = {
@@ -24,6 +31,15 @@ const struct PalmRom palmRoms[PALM_ROMS] = {
 	{ 0xe59f4dff, PALM_VX, 0, "palmvx41-en.rom" },
 	{ 0x488e4638, PALM_VX, 1, "palmvx40-en.rom" },
 	{ 0x3fc0cc6d, PALM_VX, 2, "palmvx33-en.rom" },
+	{ 0xcaced2bd, PALM_V, 0, "palmv31-en-2.rom" },
+	{ 0x4656b2ae, PALM_V, 1, "palmv31-en.rom" },
+	{ 0xc786db12, PALM_V, 2, "palmv31-jp.rom" },
+	{ 0xa9631dcf, PALM_V, 3, "palmv31-de.rom" },
+	{ 0x0d933a1c, PALM_V, 4, "palmv31-fr.rom" },
+	{ 0xcc46ca1f, PALM_V, 5, "palmv31-sp.rom" },
+	{ 0xae8dda60, PALM_M100, 0, "palmm100-351-en.rom" },
+	{ 0x58046b7e, PALM_M130, 0, "palmm130-40-en.rom" },
+	{ 0xc9e55271, PALM_VISOR, 0, "visor-352-en.rom" },
 };
 
 int palmRomFind(const uint8_t* data, size_t size) {
@@ -212,14 +228,15 @@ static uint16_t cardExchange(void* context, uint16_t out, unsigned bits) {
 
 // The buttons, in three rows of four: a row is chosen by pulling its pin low, and its buttons pull port D's low then
 static uint8_t keys(const struct Palm* palm) {
-	static const uint8_t rows[3][4] = {
-		{ PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN, 0, 0 }, { PALM_POWER, 0, 0, 0 },
-	};
-	uint8_t const chosen = (uint8_t) ~dbOutputs(&palm->m.db, (enum DbPort) palmModels[palm->model].rowPort);
+	const struct PalmModel* const model = &palmModels[palm->model];
+	if (model->id && !(dbOutputs(&palm->m.db, DB_PORT_G) & 4)) {
+		return (uint8_t) ~model->id;
+	}
+	uint8_t const chosen = (uint8_t) ~dbOutputs(&palm->m.db, (enum DbPort) model->rowPort);
 	uint8_t p = 0xff;
 	for (int row = 0; row < 3; row++) {
-		for (int i = 0; i < 4 && (chosen & palmModels[palm->model].rows[row]); i++) {
-			if (palm->m.input.buttons & rows[row][i]) {
+		for (int i = 0; i < 4 && (chosen & model->rows[row]); i++) {
+			if (palm->m.input.buttons & model->keys[row][i]) {
 				p &= (uint8_t) ~(1 << i);
 			}
 		}
