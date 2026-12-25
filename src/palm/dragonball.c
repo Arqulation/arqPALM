@@ -22,6 +22,9 @@ enum {
 	UART1 = 0x900, UART2 = 0x910, USTCNT = 0, UBAUD = 2, URX = 4, UTX = 6, HMARK = 0x91c,
 	RTCTIME = 0xb00, RTCALRM = 0xb04, WATCHDOG = 0xb0a, RTCCTL = 0xb0c, RTCISR = 0xb0e, RTCIENR = 0xb10, STPWCH = 0xb12,
 	DAYR = 0xb1a, DAYALRM = 0xb1c,
+	// The first DragonBall's own
+	GRPBASEA = 0x100, GRPMASKA = 0x108, CSA0 = 0x110, PWMC = 0x500, PWMP = 0x502, PWMW = 0x504, PWMCNT = 0x506, LGPMR_FIRST = 0xa32,
+	TIMER2_FIRST = 0x60c, TIMER2_FIRST_END = 0x618, WATCHDOG_FIRST = 0x618, WATCHDOG_FIRST_END = 0x620, WATCHDOG_KEPT = 0x630,
 };
 
 // The interrupts, by their bits in IMR, ISR and IPR
@@ -30,10 +33,13 @@ enum {
 	INT_KEYS = 1 << 6, INT_PWM1 = 1 << 7, INT_INT0 = 1 << 8, INT_UART2 = 1 << 12, INT_PWM2 = 1 << 13,
 	INT_IRQ1 = 1 << 16, INT_IRQ2 = 1 << 17, INT_IRQ3 = 1 << 18, INT_IRQ6 = 1 << 19, INT_IRQ5 = 1 << 20, INT_SPI1 = 1 << 21,
 	INT_REALTIME = 1 << 22,
+	// The first DragonBall's, where they are other ones (its pen's is the EZ's IRQ5)
+	FIRST_TIMER2 = 1 << 1, FIRST_TIMER1 = 1 << 22,
 };
 
 static inline uint16_t get(const struct DbState* s, uint32_t at) { return (uint16_t) (s->r[at] << 8 | s->r[at + 1]); }
 static inline uint32_t get32(const struct DbState* s, uint32_t at) { return (uint32_t) get(s, at) << 16 | get(s, at + 2); }
+static inline bool first(const struct DbState* s) { return s->chip == DB_FIRST; }
 static inline void set(struct DbState* s, uint32_t at, uint16_t value) { s->r[at] = (uint8_t) (value >> 8); s->r[at + 1] = (uint8_t) value; }
 
 struct Reset { uint16_t at, value; };
@@ -61,6 +67,13 @@ void dbReset(struct DbState* s, enum DbChip chip, bool power) {
 		{ 0xa1e, 0x007f }, { 0xa28, 0x00ff }, { 0xa32, 0x0084 }, { 0xa38, 0x0062 },
 		{ WATCHDOG, 0x0001 }, { RTCCTL, 0x0080 }, { STPWCH, 0x003f }, { 0xc04, 0x003c },
 	};
+	static const struct Reset one[] = {
+		{ SCR, 0x0c00 }, { CSA0, 0x0001 }, { CSA0 + 2, 0x0006 }, { PLLCR, 0x2410 }, { PLLFSR, 0x0123 }, { PCTLR - 1, 0x001f },
+		{ IMR, 0x00ff }, { IMR + 2, 0xffff }, { 0x41a, 0xff00 }, { 0x422, 0x8080 }, { 0x42a, 0xffff }, { 0x432, 0xffff }, { 0x442, 0x3f3f }, { 0x44a, 0xff02 },
+		{ TCMP, 0xffff }, { TCMP + TIMER_SIZE, 0xffff }, { WATCHDOG_KEPT, 0x0001 }, { WATCHDOG_KEPT + 2, 0xffff }, { UART1 + UBAUD, 0x003f },
+		{ LVPW - 1, 0x00ff }, { LXMAX, 0x03ff }, { LYMAX, 0x01ff }, { 0xa1c, 0x0101 }, { 0xa1e, 0x007f }, { LCKCON - 1, 0x0040 },
+		{ 0xa30, 0x00b9 }, { LGPMR_FIRST, 0x0173 },
+	};
 	// The time of day isn't touched by a reset, nor what counts it
 	uint8_t time[4], day[2];
 	memcpy(time, s->r + RTCTIME, 4);
@@ -80,8 +93,9 @@ void dbReset(struct DbState* s, enum DbChip chip, bool power) {
 		s->tickAt = tickAt;
 	}
 	s->chip = (uint8_t) chip;
-	const struct Reset* const resets = chip == DB_EZ ? ez : vz;
-	for (unsigned i = 0; i < (chip == DB_EZ ? sizeof(ez) : sizeof(vz)) / sizeof(struct Reset); i++) {
+	const struct Reset* const resets = chip == DB_FIRST ? one : chip == DB_EZ ? ez : vz;
+	size_t const size = chip == DB_FIRST ? sizeof(one) : chip == DB_EZ ? sizeof(ez) : sizeof(vz);
+	for (unsigned i = 0; i < size / sizeof(struct Reset); i++) {
 		set(s, resets[i].at, resets[i].value);
 	}
 	memset(s->pins, 0xff, sizeof(s->pins));
@@ -104,7 +118,54 @@ static uint16_t spi1Status(const struct DbState* s) {
 	return (uint16_t) ((get(s, SPIINTCS) & 0x0040) | (rx == 8) << 5 | (rx >= 4) << 4 | (rx > 0) << 3 | (tx == 8) << 2 | (tx <= 4) << 1 | (tx == 0));
 }
 
+// The first DragonBall's external interrupts 1, 2, 3 and 6 are on port M's pins 5 to 2, the later ones' on port D's 4 to 7
+static bool irqOn(const struct DbState* s, int i) {
+	return !(first(s) ? s->r[PORTS + 8 * DB_PORT_M + SEL] & 0x20 >> i : s->r[PORTS + 8 * DB_PORT_D + SEL] & 0x10 << i);
+}
+static unsigned irqPin(const struct DbState* s, const uint8_t pins[DB_PORTS], int i) {
+	return first(s) ? pins[DB_PORT_M] >> (5 - i) & 1 : pins[DB_PORT_D] >> (4 + i) & 1;
+}
+
+static uint32_t pendingFirst(const struct DbState* s) {
+	uint32_t p = s->edges;
+	if ((get(s, SPICONT2) & 0x00c0) == 0x00c0) {
+		p |= INT_SPI2;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (s->timer[i].status && (get(s, TCTL + i * TIMER_SIZE) & 0x0010)) {
+			p |= i ? FIRST_TIMER2 : FIRST_TIMER1;
+		}
+	}
+	if (uartPending(s, UART1)) {
+		p |= INT_UART1;
+	}
+	if (get(s, RTCISR) & get(s, RTCIENR) & 0x001f) {
+		p |= INT_RTC;
+	}
+	if (s->pwmIrq && (get(s, PWMC) & 0x4000)) {
+		p |= INT_PWM1;
+	}
+	// All of port D's pins can ask, each by itself and together as the keyboard's
+	p |= (uint32_t) (uint8_t) ((s->pins[DB_PORT_D] ^ s->r[PDPOL]) & s->r[PDIRQEN] & ~s->r[PDIRQEG]) << 8;
+	if (p & 0xff00) {
+		p |= INT_KEYS;
+	}
+	uint16_t const control = get(s, ICR);
+	for (int i = 0; i < 4; i++) {
+		if (irqOn(s, i) && !(control & 0x0800 >> i) && irqPin(s, s->pins, i) == (control >> (15 - i) & 1u)) {
+			p |= INT_IRQ1 << i;
+		}
+	}
+	if (!(s->r[PORTS + 8 * DB_PORT_M + SEL] & 0x40) && !(s->pins[DB_PORT_M] & 0x40)) {
+		p |= INT_IRQ5;   // the pen
+	}
+	return p;
+}
+
 static uint32_t pending(const struct DbState* s) {
+	if (first(s)) {
+		return pendingFirst(s);
+	}
 	uint32_t p = s->edges;
 	uint16_t const spi2 = get(s, SPICONT2);
 	if ((spi2 & 0x00c0) == 0x00c0) {
@@ -145,10 +206,9 @@ static uint32_t pending(const struct DbState* s) {
 	uint8_t const level = (uint8_t) ((d ^ s->r[PDPOL]) & s->r[PDIRQEN] & ~s->r[PDIRQEG] & 0x0f);
 	p |= (uint32_t) level << 8;
 	uint16_t const control = get(s, ICR);
-	uint8_t const select = s->r[PORTS + 8 * DB_PORT_D + SEL];
 	for (int i = 0; i < 4; i++) {
 		// IRQ1, 2, 3 and 6, by their level: which of the two asks is in the control register
-		if (!(select & 0x10 << i) && !(control & 0x0800 >> i) && (d >> (4 + i) & 1) == (control >> (15 - i) & 1)) {
+		if (irqOn(s, i) && !(control & 0x0800 >> i) && irqPin(s, s->pins, i) == (control >> (15 - i) & 1u)) {
 			p |= INT_IRQ1 << i;
 		}
 	}
@@ -161,13 +221,14 @@ static uint32_t pending(const struct DbState* s) {
 // Asks the processor for the highest of what is pending and not masked, and wakes the chip for it
 static void interrupts(struct DbState* s) {
 	static const uint8_t levels[23] = { 4, 6, 4, 4, 4, 0, 4, 6, 4, 4, 4, 4, 0, 0, 0, 0, 1, 2, 3, 6, 5, 0, 4 };
+	static const uint8_t firsts[23] = { 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 1, 2, 3, 6, 5, 6, 6 };
 	uint32_t asked = pending(s) & ~get32(s, IMR) & 0x7fffff;
 	uint16_t const programmed = get(s, ILCR);
 	uint8_t level = 0;
 	while (asked) {
 		int const bit = __builtin_ctz(asked);
 		asked &= asked - 1;
-		uint8_t const l = bit == 5 ? programmed & 7 : bit == 13 ? programmed >> 4 & 7 : bit == 12 ? programmed >> 8 & 7 : bit == 21 ? programmed >> 12 & 7 : levels[bit];
+		uint8_t const l = first(s) ? firsts[bit] : bit == 5 ? programmed & 7 : bit == 13 ? programmed >> 4 & 7 : bit == 12 ? programmed >> 8 & 7 : bit == 21 ? programmed >> 12 & 7 : levels[bit];
 		if (l > level) {
 			level = l;
 		}
@@ -196,7 +257,7 @@ uint8_t dbVector(const struct DbState* s) { return s->vectorSet ? (uint8_t) ((s-
 // about those: the m515 leaves its pen interrupt's an output)
 static uint8_t drives(const struct DbState* s, enum DbPort port) {
 	const uint8_t* const p = s->r + PORTS + 8 * port;
-	uint8_t const select = port == DB_PORT_A ? 0xff : port == DB_PORT_D ? p[SEL] | 0x0f : p[SEL];
+	uint8_t const select = port == DB_PORT_A ? 0xff : port == DB_PORT_D ? (first(s) ? 0xff : p[SEL] | 0x0f) : p[SEL];
 	return p[DIR] & select;
 }
 
@@ -211,15 +272,18 @@ static uint8_t portPins(const struct DbState* s, const struct DbBoard* board, en
 }
 
 void dbPins(struct DbState* s, const struct DbBoard* board) {
-	uint8_t const before = s->pins[DB_PORT_D], now = portPins(s, board, DB_PORT_D);
+	uint8_t was[DB_PORTS];
+	memcpy(was, s->pins, sizeof(was));
+	uint8_t const before = was[DB_PORT_D], now = portPins(s, board, DB_PORT_D);
 	s->pins[DB_PORT_D] = now;
+	s->pins[DB_PORT_M] = portPins(s, board, DB_PORT_M);
 	s->pins[DB_PORT_F] = portPins(s, board, DB_PORT_F);
 	uint8_t const pol = s->r[PDPOL], rose = (uint8_t) ((now ^ pol) & ~(before ^ pol));
-	s->edges |= (uint32_t) (rose & s->r[PDIRQEN] & s->r[PDIRQEG] & 0x0f) << 8;
+	s->edges |= (uint32_t) (rose & s->r[PDIRQEN] & s->r[PDIRQEG] & (first(s) ? 0xff : 0x0f)) << 8;
 	uint16_t const control = get(s, ICR);
 	for (int i = 0; i < 4; i++) {
-		int const was = before >> (4 + i) & 1, is = now >> (4 + i) & 1;
-		if (!(s->r[PORTS + 8 * DB_PORT_D + SEL] & 0x10 << i) && (control & 0x0800 >> i) && was != is && is == (control >> (15 - i) & 1)) {
+		unsigned const is = irqPin(s, s->pins, i);
+		if (irqOn(s, i) && (control & 0x0800 >> i) && irqPin(s, was, i) != is && is == (control >> (15 - i) & 1u)) {
 			s->edges |= INT_IRQ1 << i;
 		}
 	}
@@ -228,7 +292,30 @@ void dbPins(struct DbState* s, const struct DbBoard* board) {
 
 // --- The chip selects
 
+// The first DragonBall's: four groups of four, each group with its base, each of its four with its place in that. (Those of
+// the first group are all a Palm's board needs here: its first is the ROM, its second the memory.)
+static struct DbMap mapFirst(const struct DbState* s) {
+	struct DbMap map;
+	memset(&map, 0, sizeof(map));
+	uint16_t const base = get(s, GRPBASEA);
+	for (uint32_t i = 0; i < 2; i++) {
+		uint16_t const place = get(s, CSA0 + 4 * i), low = get(s, CSA0 + 4 * i + 2);
+		uint32_t const any = low >> 8;   // address lines 23 to 16 it doesn't look at
+		struct DbWindow* const w = &map.a[i];
+		w->size = ((any & ~(any + 1)) + 1) << 16;
+		w->base = ((uint32_t) (base & 0xff00) << 16 | (uint32_t) (place & 0xff00) << 8) & ~(w->size - 1);
+		w->on = base & 1;
+		w->readOnly = low >> 3 & 1;
+		w->wait = (low & 7) == 7 ? 0 : low & 7;
+	}
+	map.bootEverywhere = !map.a[0].on;
+	return map;
+}
+
 struct DbMap dbMap(const struct DbState* s) {
+	if (first(s)) {
+		return mapFirst(s);
+	}
 	struct DbMap map;
 	memset(&map, 0, sizeof(map));
 	struct DbWindow* const windows[4] = { map.a, map.b, map.c, map.d };
@@ -282,7 +369,7 @@ void dbDraw(const struct DbState* s, const uint8_t* ram, uint32_t ramSize, uint3
 		}
 		greys[i] = c;
 	}
-	unsigned const depth = s->r[LPICF] & 3, bits = depth == 1 ? 2 : depth == 2 ? 4 : 1;
+	unsigned const depth = s->r[LPICF] & (first(s) ? 1 : 3), bits = depth == 1 ? 2 : depth == 2 ? 4 : 1;
 	uint8_t const palette = s->r[LGPMR];
 	uint32_t shades[16];   // of a dot's value
 	for (unsigned i = 0; i < 16; i++) {
@@ -290,8 +377,20 @@ void dbDraw(const struct DbState* s, const uint8_t* ram, uint32_t ramSize, uint3
 		unsigned const grey = bits == 4 ? v : !v ? 0 : bits == 1 || v == 3 ? 15 : v == 1 ? palette & 15 : palette >> 4;
 		shades[i] = greys[s->r[LPOLCF] & 1 ? 15 - grey : grey];
 	}
+	if (first(s) && bits == 2) {
+		// Its greys are eight, in sixteenths; which of them a dot's value is, in the order the register has them
+		static const uint8_t eight[8] = { 0, 4, 5, 8, 11, 12, 16, 16 }, places[4] = { 12, 8, 0, 4 };
+		uint16_t const all = get(s, LGPMR_FIRST);
+		for (unsigned i = 0; i < 4; i++) {
+			unsigned const dark = eight[all >> places[s->r[LPOLCF] & 1 ? 3 - i : i] & 7];
+			shades[i] = greys[dark ? dark - 1 : 0];
+		}
+		for (unsigned i = 4; i < 16; i++) {
+			shades[i] = shades[i & 3];
+		}
+	}
 	uint32_t const start = get32(s, LSSA) & 0x1ffffffe, line = s->r[LVPW] * 2u;
-	unsigned const wide = get(s, LXMAX) & 0x3f0, high = (get(s, LYMAX) & 0x1ff) + 1u, offset = s->r[LPOSR] & (16 / bits - 1);
+	unsigned const wide = first(s) ? (get(s, LXMAX) & 0x3ffu) + 1 : get(s, LXMAX) & 0x3f0u, high = (get(s, LYMAX) & 0x1ff) + 1u, offset = s->r[LPOSR] & (16 / bits - 1);
 	bool const on = s->r[LCKCON] & 0x80;
 	for (unsigned y = 0; y < height; y++) {
 		for (unsigned x = 0; x < width; x++) {
@@ -352,16 +451,30 @@ static uint64_t timerNext(const struct DbState* s, int i) {
 // --- The sound: pulse-width modulator 1
 
 static uint32_t pwmUnit(const struct DbState* s) {
+	if (first(s)) {
+		return 4u << (get(s, PWMC) & 7);
+	}
 	uint16_t const control = get(s, PWMC1);
 	return ((control >> 8 & 0x7f) + 1u) * (2u << (control & 3)) * (control & 0x8000 ? s->tickClocks : 1u);
 }
 
 static uint32_t pwmPeriod(const struct DbState* s) {
+	if (first(s)) {
+		uint16_t const all = get(s, PWMP);
+		return all ? all : 0x10000;
+	}
 	uint8_t const period = s->r[PWMP1];
 	return (period == 0xff ? 0xfe : period) + 2u;
 }
 
 static void pwmBegin(struct DbState* s, uint64_t at) {
+	if (first(s)) {
+		uint32_t const unit = pwmUnit(s), period = pwmPeriod(s), width = get(s, PWMP) ? get(s, PWMW) : 0;
+		s->pwmFall = at + (uint64_t) (width < period ? width : period) * unit;
+		s->pwmAt = at + (uint64_t) period * unit;
+		s->pwmIrq = 1;
+		return;
+	}
 	if (s->pwmRepeat) {
 		s->pwmRepeat--;
 	} else if (s->fifoCount) {
@@ -396,7 +509,7 @@ static void pwmRun(struct DbState* s, uint64_t to) {
 
 // --- The crystal's ticks: the time of day and what goes with it
 
-static void clockEvent(struct DbState* s, uint16_t bits) { set(s, RTCISR, get(s, RTCISR) | bits); }
+static void clockEvent(struct DbState* s, uint16_t bits) { set(s, RTCISR, get(s, RTCISR) | (first(s) ? bits & 0x001f : bits)); }
 
 static void second(struct DbState* s) {
 	uint8_t* const time = s->r + RTCTIME;   // the hour, the minute, nothing, the second
@@ -426,12 +539,12 @@ static void second(struct DbState* s) {
 		events |= 0x0008;
 		set(s, DAYR, (get(s, DAYR) + 1) & 0x1ff);
 	}
-	if (get32(s, RTCTIME) == get32(s, RTCALRM) && get(s, DAYR) == get(s, DAYALRM)) {
+	if (get32(s, RTCTIME) == get32(s, RTCALRM) && (first(s) || get(s, DAYR) == get(s, DAYALRM))) {
 		events |= 0x0004;
 	}
 	clockEvent(s, events);
 	uint16_t const watchdog = get(s, WATCHDOG);
-	if (watchdog & 1) {
+	if (!first(s) && (watchdog & 1)) {
 		uint16_t const count = ((watchdog >> 8) + 1) & 3;
 		set(s, WATCHDOG, (uint16_t) ((watchdog & 0x00ff) | count << 8));
 		if (count == 2) {
@@ -602,8 +715,57 @@ void dbClockSet(struct DbState* s, const uint8_t clock[6], uint64_t later) {
 	set(s, DAYR, (uint16_t) (day & 0x1ff));
 }
 
-uint16_t dbRead(struct DbState* s, const struct DbBoard* board, uint32_t offset, bool upper, bool lower) {
+// Where the first DragonBall's registers are kept: its second timer as the VZ's, its watchdog out of that one's way
+static uint32_t place(const struct DbState* s, uint32_t offset) {
 	offset &= DB_REGISTERS - 2;
+	if (first(s)) {
+		if (offset >= TIMER2_FIRST && offset < TIMER2_FIRST_END) {
+			return offset - TIMER2_FIRST + TCTL + TIMER_SIZE;
+		}
+		if (offset >= WATCHDOG_FIRST && offset < WATCHDOG_FIRST_END) {
+			return offset - WATCHDOG_FIRST + WATCHDOG_KEPT;
+		}
+	}
+	return offset;
+}
+
+static uint16_t pwmReadFirst(struct DbState* s, uint32_t offset, bool upper) {
+	if (offset == PWMCNT) {
+		return s->pwmAt > s->clock ? (uint16_t) (pwmPeriod(s) - (s->pwmAt - s->clock) / pwmUnit(s)) : 0;
+	}
+	uint16_t value = get(s, offset);
+	if (offset == PWMC) {
+		value = (uint16_t) ((value & 0x7e7f) | (s->pwmIrq ? 0x8000 : 0) | (s->pwmAt && s->clock < s->pwmFall ? 0x0080 : 0));
+		if (upper && s->pwmIrq) {
+			s->pwmIrq = 0;   // read, it is answered
+			interrupts(s);
+			schedule(s);
+		}
+	}
+	return value;
+}
+
+static void pwmWriteFirst(struct DbState* s, uint32_t offset, uint16_t merged) {
+	if (offset == PWMCNT) {
+		return;
+	}
+	if (offset == PWMC) {
+		pwmRun(s, s->clock < s->tickAt ? s->clock : s->tickAt);   // (as it was set until now)
+		set(s, PWMC, merged & 0x7e7f);
+		s->pwmIrq |= merged >> 15;
+		if (!(merged & 0x10)) {
+			s->pwmAt = 0;
+			s->pwmIrq = 0;
+		} else if (!s->pwmAt || (merged & 0x0100)) {
+			pwmBegin(s, s->clock);
+		}
+		return;
+	}
+	set(s, offset, merged);   // (the next period's)
+}
+
+uint16_t dbRead(struct DbState* s, const struct DbBoard* board, uint32_t offset, bool upper, bool lower) {
+	offset = place(s, offset);
 	if (offset >= 0x500 && offset < 0x900) {
 		units(s);   // (those that have moved on since the last event)
 	}
@@ -612,11 +774,14 @@ uint16_t dbRead(struct DbState* s, const struct DbBoard* board, uint32_t offset,
 		if (offset - PORTS == 8u * port) {
 			uint8_t value = portPins(s, board, port);
 			if (port == DB_PORT_D) {
-				value ^= s->r[PDPOL] & 0x0f & (uint8_t) ~s->r[offset];   // (inputs are inverted before they are read)
+				value ^= s->r[PDPOL] & (first(s) ? 0xff : 0x0f) & (uint8_t) ~s->r[offset];   // (inputs are inverted before they are read)
 			}
 			return (uint16_t) (s->r[offset] << 8 | value);
 		}
 		return get(s, offset);
+	}
+	if (first(s) && offset >= PWMC && offset <= PWMCNT) {
+		return pwmReadFirst(s, offset, upper);
 	}
 	switch (offset) {
 	case PLLFSR:
@@ -669,7 +834,6 @@ uint16_t dbRead(struct DbState* s, const struct DbBoard* board, uint32_t offset,
 	case UART2 + UTX: return (uint16_t) ((get(s, offset) & 0x1800) | 0xe200);   // all of its FIFO free, and nobody asserting CTS
 	default: return get(s, offset);
 	}
-	(void) upper;
 }
 
 static void put(struct DbState* s, uint32_t offset, uint16_t data, bool upper, bool lower) {
@@ -682,7 +846,7 @@ static void put(struct DbState* s, uint32_t offset, uint16_t data, bool upper, b
 }
 
 void dbWrite(struct DbState* s, const struct DbBoard* board, uint32_t offset, uint16_t data, bool upper, bool lower) {
-	offset &= DB_REGISTERS - 2;
+	offset = place(s, offset);
 	uint16_t const mask = (uint16_t) ((upper ? 0xff00 : 0) | (lower ? 0x00ff : 0)), old = get(s, offset);
 	uint16_t const merged = (uint16_t) ((old & ~mask) | (data & mask));
 	if (offset >= 0x500 && offset < 0x900) {
@@ -691,12 +855,25 @@ void dbWrite(struct DbState* s, const struct DbBoard* board, uint32_t offset, ui
 	if (offset >= PORTS && offset < PORTS_END) {
 		put(s, offset, data, upper, lower);
 		if (offset == PORTS + 8 * DB_PORT_D && lower) {
-			s->edges &= ~((uint32_t) (data & 0x0f) << 8);   // an edge that INT0 to 3 caught is let go of by a 1 to its pin
+			s->edges &= ~((uint32_t) (data & (first(s) ? 0xff : 0x0f)) << 8);   // an edge that INT0 to 3 (the first: 7) caught is let go of by a 1 to its pin
 		}
 		board->driven(board->context, (enum DbPort) ((offset - PORTS) / 8));
 		dbPins(s, board);
 		schedule(s);
 		return;
+	}
+	if (first(s)) {
+		if (offset >= GRPBASEA && offset < 0x150) {
+			put(s, offset, data, upper, lower);
+			board->mapped(board->context);
+			return;
+		}
+		if (offset >= PWMC && offset <= PWMCNT) {
+			pwmWriteFirst(s, offset, merged);
+			interrupts(s);
+			schedule(s);
+			return;
+		}
 	}
 	switch (offset) {
 	case SCR:

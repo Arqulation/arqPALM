@@ -24,7 +24,7 @@ enum {
 	PALM_ROM_SIZE = 4 << 20, PALM_RAM_SIZE = 16 << 20,   // the most any has
 };
 
-enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_V, PALM_M100, PALM_M130, PALM_VISOR, PALM_IIIC, PALM_MODELS };
+enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_V, PALM_M100, PALM_M130, PALM_VISOR, PALM_IIIC, PALM_III, PALM_PRO, PALM_PERSONAL, PALM_PILOT, PALM_MODELS };
 
 enum PalmScreen { PALM_GREY /* the DragonBall itself */, PALM_S1D13706, PALM_SED1375 };
 
@@ -52,7 +52,7 @@ struct PalmRom {
 	const char* file;   // what it is usually called
 	bool plain;         // it starts with plain numbers for the digitiser, not ones measured for it
 };
-enum { PALM_ROMS = 19 };
+enum { PALM_ROMS = 29 };
 extern const struct PalmRom palmRoms[PALM_ROMS];
 
 // The buttons

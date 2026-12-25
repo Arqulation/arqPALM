@@ -22,6 +22,12 @@ const struct PalmModel palmModels[PALM_MODELS] = {
 		{ { PALM_POWER, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_APP1, PALM_APP2, PALM_APP3 } }, 0, 2, 3000, PALM_GREY },
 	[PALM_IIIC] = { "iiic", "Palm IIIc", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_C, DB_PORT_C, DB_PORT_C }, { 0x01, 0x02, 0x04 },
 		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0x09, 2, 2300, PALM_SED1375 },
+	// (The first DragonBall's have their buttons straight on port D's pins, and a converter with no channels: port F's pins
+	// put across the screen what it is to measure)
+	[PALM_III] = { "iii", "Palm III", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
+	[PALM_PRO] = { "professional", "PalmPilot Professional", 1 << 20, 0x10c00000, 1 << 20, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
+	[PALM_PERSONAL] = { "personal", "PalmPilot Personal", 512 << 10, 0x10c00000, 1 << 20, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
+	[PALM_PILOT] = { "pilot", "Pilot 1000 and 5000", 512 << 10, 0x10c00000, 512 << 10, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
 };
 
 const struct PalmRom palmRoms[PALM_ROMS] = {
@@ -45,6 +51,16 @@ const struct PalmRom palmRoms[PALM_ROMS] = {
 	{ 0xc9e55271, PALM_VISOR, 0, "visor-352-en.rom", false },
 	{ 0x6b2a5ad2, PALM_IIIC, 0, "palmiiic40-en.rom", false },
 	{ 0xa9779f3a, PALM_IIIC, 1, "palmiiic350-ch.rom", false },
+	{ 0x1eae0253, PALM_III, 0, "palmos33-en-iii.rom", false },
+	{ 0x6f461f3d, PALM_III, 1, "palmos30-en.rom", false },
+	{ 0xa5a99c45, PALM_III, 2, "palmos33-de-iii.rom", false },
+	{ 0xd7894f5f, PALM_III, 3, "palmos33-fr-iii.rom", false },
+	{ 0xb991d6c3, PALM_III, 4, "palmos30-de.rom", false },
+	{ 0xa2a9ff6c, PALM_III, 5, "palmos30-fr.rom", false },
+	{ 0x63a595be, PALM_III, 6, "palmos30-sp.rom", false },
+	{ 0x3afac7a5, PALM_PRO, 0, "palmos20-en-pro.rom", false },
+	{ 0x353b32d7, PALM_PERSONAL, 0, "palmos20-en-pers.rom", false },
+	{ 0x82030062, PALM_PILOT, 0, "palmos10-en.rom", false },
 };
 
 int palmRomFind(const uint8_t* data, size_t size) {
@@ -114,8 +130,17 @@ static enum PalmScreen screenOf(const struct Palm* palm) { return (enum PalmScre
 // The screen controller says when it is between pictures; one takes the time of a frame here, its last eighth blank
 static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FRAME_TICKS >= PALM_FRAME_TICKS * 7 / 8; }
 
+// The first DragonBall's machines have their memory where its second chip select is, over and over in that, and what is
+// first of it at 0 too
+static inline bool memoryAgain(const struct Palm* palm, uint32_t address) {
+	return palmModels[palm->model].chip == DB_FIRST && in(&palm->map.a[1], address);
+}
+
 static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 	uint16_t data = 0;
+	if (memoryAgain(palm, address)) {
+		return word(palm->ram + (address & (palmModels[palm->model].ramSize - 1)));
+	}
 	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && (palm->loader || palm->m.handleEvent)) {
 		return palmWindowRead(palm, address);
 	}
@@ -160,6 +185,10 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 		put(palm->ram + address, data, upper, lower);
 		return;
 	}
+	if (memoryAgain(palm, address)) {
+		put(palm->ram + (address & (palmModels[palm->model].ramSize - 1)), data, upper, lower);
+		return;
+	}
 	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && palm->loader) {
 		palmWindowWrite(palm, address, data, upper, lower);
 		return;
@@ -201,30 +230,53 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 
 // --- The board: what is on the chip's pins
 
+// Where the screen is touched, as its digitiser has it (0 to 255): exactly what the system's own numbers for one not yet
+// set up (an offset of 18 and 20, a scale of 252 and 185 in 256; or none, in the plain ones) turn into that dot, so nobody
+// has to set it up
+struct Touched { int32_t across, down; };
+static struct Touched touched(const struct Palm* palm) {
+	const struct PalmInput* const input = &palm->m.input;
+	return (struct Touched) {
+		256 - (palm->plain ? input->penX : 20 + (input->penX * 256 + 128) / 185),
+		256 - (palm->plain ? input->penY : 18 + (input->penY * 256 + 128) / 252),
+	};
+}
+
 // The touch chip's twelve-bit answers
 static uint16_t touchValue(const struct Palm* palm, unsigned channel) {
-	const struct PalmInput* const input = &palm->m.input;
 	if (channel == palmModels[palm->model].battery) {
 		return palmModels[palm->model].charge;
 	}
-	// Where it is touched, down and across: exactly what the system's own numbers for a digitiser not yet set up (an
-	// offset of 18 and 20, a scale of 252 and 185 in 256; or none, in the plain ones) turn into that dot, so nobody has
-	// to set it up
-	bool const plain = palm->plain;
-	int32_t const down = 256 - (plain ? input->penY : 18 + (input->penY * 256 + 128) / 252);
-	int32_t const across = 256 - (plain ? input->penX : 20 + (input->penX * 256 + 128) / 185);
+	struct Touched const at = touched(palm);
 	switch (channel) {
-	case 1: return input->pen ? (uint16_t) (down > 255 ? 4095 : down << 4 | 8) : 0;
-	case 5: return input->pen ? (uint16_t) (across > 255 ? 4095 : across << 4 | 8) : 0;
+	case 1: return palm->m.input.pen ? (uint16_t) (at.down > 255 ? 4095 : at.down << 4 | 8) : 0;
+	case 5: return palm->m.input.pen ? (uint16_t) (at.across > 255 ? 4095 : at.across << 4 | 8) : 0;
 	case 6: return 0;
 	default: return 2048;
 	}
+}
+
+// The first machines' converter, of eight bits: port F puts a voltage across the panel one way or the other, port G's
+// fifth pin the battery on it
+static uint16_t plainConverter(const struct Palm* palm) {
+	uint8_t const f = dbOutputs(&palm->m.db, DB_PORT_F);
+	struct Touched const at = touched(palm);
+	int32_t value = 0;
+	if (!(dbOutputs(&palm->m.db, DB_PORT_G) & 0x10)) {
+		value = palmModels[palm->model].charge;
+	} else if (palm->m.input.pen) {
+		value = (f & 6) == 6 ? at.across : (f & 9) == 9 ? at.down : 0;
+	}
+	return (uint16_t) ((value > 255 ? 255 : value) << 1);
 }
 
 static uint16_t touchExchange(void* context, uint16_t out, unsigned bits) {
 	struct Palm* const palm = context;
 	struct PalmTouch* const t = &palm->m.touch;
 	uint16_t in = 0;
+	if (palmModels[palm->model].chip == DB_FIRST) {
+		return plainConverter(palm);
+	}
 	while (bits--) {
 		in = (uint16_t) (in << 1 | t->out >> 15);
 		t->out = (uint16_t) (t->out << 1);
@@ -254,6 +306,14 @@ static uint16_t cardExchange(void* context, uint16_t out, unsigned bits) {
 // The buttons, in three rows of four: a row is chosen by pulling its pin low, and its buttons pull port D's low then
 static uint8_t keys(const struct Palm* palm) {
 	const struct PalmModel* const model = &palmModels[palm->model];
+	if (model->chip == DB_FIRST) {
+		static const uint8_t order[7] = { PALM_POWER, PALM_UP, PALM_DOWN, PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 };
+		uint8_t down = 0;
+		for (int i = 0; i < 7; i++) {
+			down |= (uint8_t) ((palm->m.input.buttons & order[i] ? 1 : 0) << i);
+		}
+		return (uint8_t) ~down;
+	}
 	if (model->id && !(dbOutputs(&palm->m.db, DB_PORT_G) & 4)) {
 		return (uint8_t) ~model->id;
 	}
@@ -272,7 +332,10 @@ static uint8_t keys(const struct Palm* palm) {
 static uint8_t pins(void* context, enum DbPort port) {
 	const struct Palm* const palm = context;
 	uint8_t p = port == DB_PORT_D ? keys(palm) : 0xff;
-	if (port == DB_PORT_F && palm->m.input.pen && palm->m.touch.asleepAfter) {
+	if (port == DB_PORT_M && palm->m.input.pen && palmModels[palm->model].chip == DB_FIRST) {
+		p &= (uint8_t) ~0x40;
+	}
+	if (port == DB_PORT_F && palm->m.input.pen && palm->m.touch.asleepAfter && palmModels[palm->model].chip != DB_FIRST) {
 		p &= (uint8_t) ~2;   // the touch chip's interrupt
 	}
 	return p;

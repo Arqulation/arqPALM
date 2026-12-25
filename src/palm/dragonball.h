@@ -7,6 +7,8 @@
 // The DragonBall VZ (Motorola's MC68VZ328): what is on the chip around its 68000. Written from the MC68VZ328 User's
 // Manual, its addendum and its list of errata. The DragonBall EZ (MC68EZ328, from its own manual) is the same chip with
 // less on it: one timer, one UART, one sound output and one serial unit for its peripherals, each where the VZ has them.
+// The first DragonBall (MC68328, from its own manual too) has the same crystal, sleep, ports and serial unit, and its own
+// chip selects, interrupts, sound output and greys.
 //
 // Two clocks run it. CLK32 is the 32.768 kHz crystal, always there: the time of day, the real-time interrupts and the
 // watchdog count its ticks. SYSCLK is made from it by the PLL, a whole number of clocks to a tick, and stops while the
@@ -16,7 +18,7 @@
 #include <stdint.h>
 
 enum { DB_REGISTERS = 0x1000 };
-enum DbChip { DB_VZ, DB_EZ };
+enum DbChip { DB_VZ, DB_EZ, DB_FIRST };
 
 // The ports, in the order of their registers
 enum DbPort { DB_PORT_A, DB_PORT_B, DB_PORT_C, DB_PORT_D, DB_PORT_E, DB_PORT_F, DB_PORT_G, DB_PORT_J, DB_PORT_K, DB_PORT_M, DB_PORTS };
