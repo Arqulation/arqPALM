@@ -1,0 +1,118 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+// Headless runner: palmrun <system ROM> <frames> [picture.ppm]
+// Runs a Palm for a number of frames and prints a line: the CRC-32s of the last picture, of every picture, the
+// sound and the memory, and the processor's PC. In the environment:
+//   SEEN=n      the first n accesses to registers, or to an address nothing answers, and where the program was
+//   CPU=1       the processor's registers, at the end
+//   DUMP=file   the memory, at the end
+//   INPUT="300+b4 310-b4 400+p80,90 420-p"  buttons (their bits, in hexadecimal) and the stylus, pressed and let go,
+//               and at which frame
+//   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
+#include "palm/palm.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
+
+static struct Palm palm;
+static long seenLeft;
+
+static void seen(uint32_t address, uint16_t data, bool upper, bool lower, bool write) {
+	if (seenLeft-- > 0) {
+		printf("%08x %s %08x%s ", (unsigned) palmCpuPc(), write ? "write" : "read ", (unsigned) address + !upper, upper && lower ? ".w" : ".b");
+		printf(upper && lower ? "%04x\n" : "%02x\n", upper && lower ? data : upper ? data >> 8 : data & 0xff);
+	}
+}
+
+static void giveInput(const char* p, int frame) {
+	int at, used;
+	char sign, what;
+	while (p && sscanf(p, " %d%c%c%n", &at, &sign, &what, &used) == 3) {
+		p += used;
+		int x = 0, y = 0;
+		if (what == 'b') {
+			sscanf(p, "%x%n", (unsigned*) &x, &used);
+			p += used;
+		} else if (sign == '+' && sscanf(p, "%d,%d%n", &x, &y, &used) == 2) {
+			p += used;
+		}
+		if (at != frame) {
+			continue;
+		}
+		if (what == 'b') {
+			palm.input.buttons = (uint8_t) (sign == '+' ? palm.input.buttons | x : palm.input.buttons & ~x);
+		} else {
+			palm.input.pen = sign == '+';
+			if (palm.input.pen) {
+				palm.input.penX = (int16_t) x;
+				palm.input.penY = (int16_t) y;
+			}
+		}
+	}
+}
+
+int main(int argc, char** argv) {
+	if (argc < 3) {
+		fprintf(stderr, "palmrun <system ROM> <frames> [picture.ppm]\n");
+		return 2;
+	}
+	static uint8_t file[PALM_ROM_SIZE + 1];
+	FILE* f = fopen(argv[1], "rb");
+	size_t const size = f ? fread(file, 1, sizeof(file), f) : 0;
+	if (f) {
+		fclose(f);
+	}
+	if (!palmSetRom(&palm, file, size)) {
+		fprintf(stderr, "not a system ROM it knows\n");
+		return 1;
+	}
+	if (getenv("SEEN")) {
+		seenLeft = atol(getenv("SEEN"));
+		palm.seen = seen;
+	}
+	palmPower(&palm);
+	uint8_t* const state = malloc(palmStateSize(&palm));
+	uLong pictures = crc32(0, NULL, 0), sound = pictures, last = 0;
+	int const frames = atoi(argv[2]);
+	for (int frame = 0; frame < frames; frame++) {
+		giveInput(getenv("INPUT"), frame);
+		if (getenv("STATES") && frame % 10 == 9) {
+			palmSaveState(&palm, state);
+			memset(&palm.m, 0xa5, sizeof(palm.m));
+			memset(palm.ram, 0xa5, sizeof(palm.ram));
+			if (!palmLoadState(&palm, state, palmStateSize(&palm))) {
+				printf("state refused\n");
+				return 1;
+			}
+		}
+		palmRunFrame(&palm);
+		last = crc32(crc32(0, NULL, 0), (const Bytef*) palm.picture, sizeof(palm.picture));
+		pictures = crc32(pictures, (const Bytef*) &last, sizeof(last));
+		sound = crc32(sound, (const Bytef*) palm.samples, sizeof(palm.samples));
+	}
+	if (getenv("CPU")) {
+		palmCpuShow();
+	}
+	uint32_t const ramSize = palmModels[palm.model].ramSize;
+	if (getenv("DUMP") && (f = fopen(getenv("DUMP"), "wb"))) {
+		fwrite(palm.ram, 1, ramSize, f);
+		fclose(f);
+	}
+	printf("%s picture %08lx all %08lx sound %08lx memory %08lx pc %08x\n", palmModels[palm.model].key, last, pictures, sound,
+		crc32(crc32(0, NULL, 0), palm.ram, ramSize), (unsigned) palmCpuPc());
+	if (argc > 3 && (f = fopen(argv[3], "wb"))) {
+		fprintf(f, "P6\n%d %d\n255\n", PALM_WIDTH, PALM_HEIGHT + PALM_SILK);
+		for (int i = 0; i < PALM_WIDTH * (PALM_HEIGHT + PALM_SILK); i++) {
+			uint32_t const c = palm.picture[i];
+			uint8_t const rgb[3] = { (uint8_t) (c >> 16), (uint8_t) (c >> 8), (uint8_t) c };
+			fwrite(rgb, 1, 3, f);
+		}
+		fclose(f);
+	}
+	free(state);
+	return 0;
+}

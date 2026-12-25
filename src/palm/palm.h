@@ -1,0 +1,95 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef ARQ_PALM_PALM_H
+#define ARQ_PALM_PALM_H
+
+// A Palm OS handheld: a DragonBall (a 68000 with its peripherals on the chip), a system ROM, memory that keeps
+// everything the player has, a screen with a digitiser over it and eight or so buttons.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+	// The machine's 32.768 kHz crystal is what it tells time by, and the system clock is a whole multiple of it, so a
+	// frame here is a whole number of its ticks: 546, which is 60.015 frames a second
+	PALM_CRYSTAL = 32768, PALM_FRAME_TICKS = 546,
+	PALM_WIDTH = 160, PALM_HEIGHT = 160,   // the screen
+	PALM_SILK = 60,                        // the printed strip under it: the handwriting area and its buttons
+	PALM_ROM_SIZE = 4 << 20, PALM_RAM_SIZE = 16 << 20,   // the most any has
+	PALM_REGISTERS = 0x1000,
+};
+
+enum PalmModelId { PALM_M515, PALM_M500, PALM_MODELS };
+
+struct PalmModel {
+	const char* key;    // as the core's option has it
+	const char* name;
+	uint32_t ramSize;
+	uint32_t rom;       // where its ROM is
+	uint32_t crc;       // its ROM's CRC-32, without the blank flash (FF) a dump may end with
+};
+extern const struct PalmModel palmModels[PALM_MODELS];
+
+// The buttons
+enum {
+	PALM_UP = 1 << 0, PALM_DOWN = 1 << 1, PALM_APP1 = 1 << 2, PALM_APP2 = 1 << 3, PALM_APP3 = 1 << 4, PALM_APP4 = 1 << 5,
+	PALM_POWER = 1 << 6,
+};
+
+struct PalmInput {
+	uint8_t buttons;
+	bool pen;           // the stylus is down, at
+	int16_t penX, penY; // these dots of the screen and the strip under it
+};
+
+// What a save state holds, with the memory and the processor's registers
+struct PalmState {
+	uint64_t clock;        // system clocks since power-on
+	uint64_t frameEnd;
+	uint32_t tickClocks;   // system clocks in a tick of the crystal
+	bool romAtZero;        // since a reset, until the first chip select is set up, the ROM answers everywhere
+	uint8_t registers[PALM_REGISTERS];
+};
+
+struct Palm {
+	enum PalmModelId model;
+	struct PalmInput input;
+	struct PalmState m;
+	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
+	int16_t samples[PALM_FRAME_TICKS * 2];   // a stereo pair for each tick of the crystal
+	uint32_t romStart;   // where in the ROM it starts from a reset
+	uint8_t rom[PALM_ROM_SIZE], ram[PALM_RAM_SIZE];   // big-endian, as the bus has them
+	// For the runner: told of each access to a register or to nothing at all
+	void (*seen)(uint32_t address, uint16_t data, bool upper, bool lower, bool write);
+};
+
+// The model a system ROM is for, by its contents; -1 when it isn't a known one
+int palmRomModel(const uint8_t* data, size_t size);
+bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size);
+// Its memory cleared and everything reset
+void palmPower(struct Palm* palm);
+// The reset button on its back: the memory stays
+void palmReset(struct Palm* palm);
+void palmRunFrame(struct Palm* palm);
+
+size_t palmStateSize(const struct Palm* palm);
+void palmSaveState(const struct Palm* palm, uint8_t* out);
+bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size);
+
+// The bus, a word at a time; upper and lower say which bytes of it
+uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower);
+void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, bool lower);
+
+// The processor (cpu.c)
+void palmCpuPower(struct Palm* palm);
+void palmCpuReset(void);
+void palmCpuRun(void);
+uint32_t palmCpuPc(void);
+void palmCpuShow(void);   // its registers, printed
+size_t palmCpuStateSize(void);
+void palmCpuStateSave(uint8_t* out);
+void palmCpuStateLoad(const uint8_t* in);
+
+#endif

@@ -1,0 +1,326 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "libretro.h"
+#include "files.h"
+#include "options.h"
+#include "palm/palm.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static retro_environment_t environ_cb;
+static retro_video_refresh_t video_cb;
+static retro_audio_sample_batch_t audio_batch_cb;
+static retro_input_poll_t input_poll_cb;
+static retro_input_state_t input_state_cb;
+static retro_log_printf_t logger;
+
+static struct Palm palm;
+static bool loaded;
+
+// --- The options
+
+static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_palm_model", "Machine", NULL,
+		"The Palm m515 has a colour screen, the m500 a grey one. Each needs its own system ROM. Applies when a game "
+		"is loaded.",
+		NULL, "system", { { "m515", "Palm m515" }, { "m500", "Palm m500" }, { NULL, NULL } }, "m515" },
+	{ "arq_palm_strip", "Handwriting Area", NULL,
+		"The printed strip under the screen, with the writing area and its four buttons. Off gives the picture's "
+		"room to the screen.",
+		NULL, "video", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_palm_stick_speed", "Stylus Speed", NULL,
+		"How fast the left stick moves the stylus. R puts it down on the screen.",
+		NULL, "input", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
+	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
+};
+
+static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "The handheld." },
+	{ "video", "Video", "The screen." },
+	{ "input", "Input", "The stylus." },
+	{ NULL, NULL, NULL },
+};
+static struct retro_core_options_v2 options = { categories, optionDefinitions };
+
+static bool strip = true;
+static int stylusSpeed = 100;
+
+static unsigned pictureHeight(void) { return strip ? PALM_HEIGHT + PALM_SILK : PALM_HEIGHT; }
+
+static void readOptions(void) {
+	optionsRefresh(environ_cb);
+	strip = !optionIs(environ_cb, "arq_palm_strip", "disabled");
+	const char* const speed = optionValue(environ_cb, "arq_palm_stick_speed");
+	stylusSpeed = speed && atoi(speed) > 0 ? atoi(speed) : 100;
+}
+
+// --- Input
+
+static const struct {
+	unsigned id;
+	uint8_t button;
+	const char* name;
+} buttons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PALM_UP, "Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, PALM_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, PALM_APP1, "Date Book" }, { RETRO_DEVICE_ID_JOYPAD_X, PALM_APP2, "Address Book" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PALM_APP3, "To Do" }, { RETRO_DEVICE_ID_JOYPAD_A, PALM_APP4, "Memo Pad" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PALM_POWER, "Power" },
+};
+enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
+
+// The stylus as the stick and the mouse move it, in 1/256 dots: in the save states, so a frame run again goes the same way
+static struct Stylus {
+	int32_t x, y;
+	int32_t shown;   // frames left to draw where it is
+} stylus = { PALM_WIDTH * 128, PALM_HEIGHT * 128, 0 };
+enum { SHOWN_FRAMES = 180 };
+
+static void giveDescriptors(void) {
+	static struct retro_input_descriptor d[BUTTONS + 4];
+	unsigned n = 0;
+	for (int i = 0; i < BUTTONS; i++) {
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
+	}
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "Stylus Down" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stylus X" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stylus Y" };
+	d[n] = (struct retro_input_descriptor) { 0 };
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
+}
+
+// The stick's move for a frame, up to 3 dots: finer near the middle
+static int stickMove(unsigned axis) {
+	int const v = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, axis) / 328;   // to 100
+	int const past = v > 15 ? v - 15 : v < -15 ? v + 15 : 0;
+	return past * abs(past) * 768 / (85 * 85) * stylusSpeed / 100;
+}
+
+static int32_t within(int32_t v, int32_t end) { return v < 0 ? 0 : v >= end ? end - 1 : v; }
+
+static void readInput(void) {
+	palm.input.buttons = 0;
+	for (int i = 0; i < BUTTONS; i++) {
+		palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
+	}
+	int const width = PALM_WIDTH, height = (int) pictureHeight();
+	// A finger or a pen on the picture itself
+	if (input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
+		int const x = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x8000;
+		int const y = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x8000;
+		palm.input.pen = true;
+		palm.input.penX = (int16_t) within(x * width >> 16, width);
+		palm.input.penY = (int16_t) within(y * height >> 16, height);
+		stylus = (struct Stylus) { palm.input.penX * 256 + 128, palm.input.penY * 256 + 128, 0 };
+		return;
+	}
+	int const moveX = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) * 256 + stickMove(RETRO_DEVICE_ID_ANALOG_X);
+	int const moveY = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) * 256 + stickMove(RETRO_DEVICE_ID_ANALOG_Y);
+	stylus.x = within(stylus.x + moveX, width * 256);
+	stylus.y = within(stylus.y + moveY, height * 256);
+	palm.input.pen = input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R) ||
+		input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT);
+	palm.input.penX = (int16_t) (stylus.x >> 8);
+	palm.input.penY = (int16_t) (stylus.y >> 8);
+	if (moveX || moveY || palm.input.pen) {
+		stylus.shown = SHOWN_FRAMES;
+	} else if (stylus.shown) {
+		stylus.shown--;
+	}
+}
+
+// Where the stylus is, for a player moving it with a stick: a cross with the picture's colours turned round
+static const uint32_t* withStylus(void) {
+	static uint32_t shown[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];
+	if (!stylus.shown) {
+		return palm.picture;
+	}
+	memcpy(shown, palm.picture, sizeof(shown));
+	int const x = stylus.x >> 8, y = stylus.y >> 8;
+	for (int i = -4; i <= 4; i++) {
+		if (i && x + i >= 0 && x + i < PALM_WIDTH) {
+			shown[y * PALM_WIDTH + x + i] ^= 0xffffff;
+		}
+		if (i && y + i >= 0 && y + i < PALM_HEIGHT + PALM_SILK) {
+			shown[(y + i) * PALM_WIDTH + x] ^= 0xffffff;
+		}
+	}
+	return shown;
+}
+
+// --- The frontend
+
+void retro_set_environment(retro_environment_t cb) {
+	environ_cb = cb;
+	bool noGame = true;  // (a Palm has programs of its own)
+	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);
+	arqVfsSetup(cb);
+	optionsGive(cb, &options);
+	struct retro_log_callback log;
+	logger = cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : NULL;
+}
+
+void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
+void retro_set_audio_sample(retro_audio_sample_t cb) { (void) cb; }
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
+void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
+void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+void retro_init(void) {}
+void retro_deinit(void) {}
+unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+void retro_set_controller_port_device(unsigned port, unsigned device) { (void) port, (void) device; }
+
+void retro_get_system_info(struct retro_system_info* info) {
+	memset(info, 0, sizeof(*info));
+	info->library_name = "arqPALM";
+	info->library_version = "0.1";
+	info->valid_extensions = "prc|pdb";
+	info->need_fullpath = false;
+	info->block_extract = false;
+}
+
+void retro_get_system_av_info(struct retro_system_av_info* info) {
+	memset(info, 0, sizeof(*info));
+	info->geometry.base_width = info->geometry.max_width = PALM_WIDTH;
+	info->geometry.base_height = pictureHeight();
+	info->geometry.max_height = PALM_HEIGHT + PALM_SILK;
+	info->geometry.aspect_ratio = (float) PALM_WIDTH / (float) pictureHeight();
+	info->timing.fps = (double) PALM_CRYSTAL / PALM_FRAME_TICKS;
+	info->timing.sample_rate = PALM_CRYSTAL;
+}
+
+unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
+
+void retro_run(void) {
+	input_poll_cb();
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		bool const before = strip;
+		readOptions();
+		if (strip != before) {
+			struct retro_system_av_info info;
+			retro_get_system_av_info(&info);
+			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
+		}
+	}
+	readInput();
+	palmRunFrame(&palm);
+	audio_batch_cb(palm.samples, PALM_FRAME_TICKS);
+	video_cb(withStylus(), PALM_WIDTH, pictureHeight(), PALM_WIDTH * sizeof(uint32_t));
+}
+
+// --- The system ROM, by its contents whatever the file is called
+
+static bool useRom(const char* path, enum PalmModelId wanted) {
+	struct stat about;
+	if (stat(path, &about) || !S_ISREG(about.st_mode) || about.st_size > PALM_ROM_SIZE || about.st_size < 0x8000) {
+		return false;
+	}
+	size_t size = 0;
+	uint8_t* const data = arqReadFile(path, &size);
+	// (Its card header's signature first, which spares hashing every other file)
+	bool const good = data && size > 12 && !memcmp(data + 8, "\xfe\xed\xbe\xef", 4) && palmRomModel(data, size) == (int) wanted &&
+		palmSetRom(&palm, data, size);
+	free(data);
+	if (good && logger) {
+		logger(RETRO_LOG_INFO, "arqPALM: system ROM %s\n", path);
+	}
+	return good;
+}
+
+// What each is usually called: looked for first, and named when it isn't there
+static const char* const romNames[PALM_MODELS] = {
+	[PALM_M515] = "palmos41-en-m515.rom",
+	[PALM_M500] = "palmos40-en-m500.rom",
+};
+
+static bool findRom(enum PalmModelId wanted) {
+	const char* folder = NULL;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) || !folder) {
+		return false;
+	}
+	char path[4096];
+	snprintf(path, sizeof(path), "%s/%s", folder, romNames[wanted]);
+	if (useRom(path, wanted)) {
+		return true;
+	}
+	DIR* const files = opendir(folder);
+	bool found = false;
+	for (const struct dirent* e; files && !found && (e = readdir(files));) {
+		int const length = snprintf(path, sizeof(path), "%s/%s", folder, e->d_name);
+		found = length < (int) sizeof(path) && useRom(path, wanted);
+	}
+	if (files) {
+		closedir(files);
+	}
+	return found;
+}
+
+bool retro_load_game(const struct retro_game_info* game) {
+	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+		return false;
+	}
+	readOptions();
+	if (game && game->data) {
+		arqLoadError(environ_cb, logger, "arqPALM", "it can't load games yet: start it without one");
+		return false;
+	}
+	enum PalmModelId wanted = PALM_M515;
+	for (int i = 0; i < PALM_MODELS; i++) {
+		if (optionIs(environ_cb, "arq_palm_model", palmModels[i].key)) {
+			wanted = (enum PalmModelId) i;
+		}
+	}
+	if (!findRom(wanted)) {
+		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM (%s) isn't in the system folder", palmModels[wanted].name, romNames[wanted]);
+		return false;
+	}
+	palmPower(&palm);
+	stylus = (struct Stylus) { PALM_WIDTH * 128, PALM_HEIGHT * 128, 0 };
+	loaded = true;
+	giveDescriptors();
+	return true;
+}
+
+bool retro_load_game_special(unsigned type, const struct retro_game_info* info, size_t num) {
+	(void) type, (void) info, (void) num;
+	return false;
+}
+
+void retro_unload_game(void) { loaded = false; }
+void retro_reset(void) { palmReset(&palm); }
+
+size_t retro_serialize_size(void) { return loaded ? palmStateSize(&palm) + sizeof(stylus) : 0; }
+
+bool retro_serialize(void* data, size_t size) {
+	if (!loaded || size < retro_serialize_size()) {
+		return false;
+	}
+	palmSaveState(&palm, data);
+	memcpy((uint8_t*) data + palmStateSize(&palm), &stylus, sizeof(stylus));
+	return true;
+}
+
+bool retro_unserialize(const void* data, size_t size) {
+	if (!loaded || size < retro_serialize_size() || !palmLoadState(&palm, data, palmStateSize(&palm))) {
+		return false;
+	}
+	memcpy(&stylus, (const uint8_t*) data + palmStateSize(&palm), sizeof(stylus));
+	stylus.x = within(stylus.x, PALM_WIDTH * 256);
+	stylus.y = within(stylus.y, (PALM_HEIGHT + PALM_SILK) * 256);
+	stylus.shown = within(stylus.shown, SHOWN_FRAMES + 1);
+	return true;
+}
+
+void retro_cheat_reset(void) {}
+void retro_cheat_set(unsigned index, bool enabled, const char* code) {
+	(void) index, (void) enabled, (void) code;
+}
+
+void* retro_get_memory_data(unsigned id) { return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? palm.ram : NULL; }
+size_t retro_get_memory_size(unsigned id) { return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? palmModels[palm.model].ramSize : 0; }
