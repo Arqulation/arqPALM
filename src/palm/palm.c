@@ -57,7 +57,7 @@ bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size) {
 	return true;
 }
 
-// --- The bus. The memory map is each model's own until the chip selects are in.
+// --- The bus
 
 enum { REGISTERS = 0xfffff000 };
 
@@ -72,8 +72,26 @@ static inline void put(uint8_t* p, uint16_t data, bool upper, bool lower) {
 	}
 }
 
+static inline bool in(const struct DbWindow* w, uint32_t address) { return w->on && address - w->base < w->size; }
+
+static bool hasColour(const struct Palm* palm) { return palm->model == PALM_M515; }
+
+// The screen controller says when it is between pictures; one takes the time of a frame here, its last eighth blank
+static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FRAME_TICKS >= PALM_FRAME_TICKS * 7 / 8; }
+
 static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint32_t address, bool upper, bool lower) {
-	uint16_t const data = address >= REGISTERS ? word(palm->m.registers + (address - REGISTERS)) : 0;
+	uint16_t data = 0;
+	if (address >= REGISTERS) {
+		data = dbRead(&palm->m.db, &palm->board, address - REGISTERS, upper, lower);
+	} else if (hasColour(palm) && in(&palm->map.b[0], address)) {
+		uint32_t const at = address - palm->map.b[0].base;
+		if (at & S1D_SELECT) {
+			uint32_t const byte = at & (S1D_SELECT - 2);
+			return byte < S1D_MEMORY ? word(palm->m.lcd.memory + byte) : 0;
+		}
+		bool const between = blanking(palm);
+		data = (uint16_t) (s1dReadRegister(&palm->m.lcd, at & 0xfe, between) << 8 | s1dReadRegister(&palm->m.lcd, (at & 0xfe) | 1, between));
+	}
 	if (palm->seen) {
 		palm->seen(address, data, upper, lower, false);
 	}
@@ -81,15 +99,15 @@ static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint3
 }
 
 uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower) {
-	uint32_t const rom = palmModels[palm->model].rom;
-	if (address - rom < PALM_ROM_SIZE) {
-		return word(palm->rom + (address - rom));
-	}
-	if (__builtin_expect(palm->m.romAtZero, 0) && address < REGISTERS) {
+	if (__builtin_expect(palm->map.bootEverywhere, 0) && address < REGISTERS) {
 		return word(palm->rom + (palm->romStart + address) % PALM_ROM_SIZE);
 	}
 	if (address < palmModels[palm->model].ramSize) {
 		return word(palm->ram + address);
+	}
+	if (in(&palm->map.a[0], address)) {
+		palm->m.db.clock += palm->map.a[0].wait;
+		return word(palm->rom + (address - palm->map.a[0].base) % PALM_ROM_SIZE);
 	}
 	return readElsewhere(palm, address, upper, lower);
 }
@@ -99,44 +117,165 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 		put(palm->ram + address, data, upper, lower);
 		return;
 	}
-	if (address >= REGISTERS) {
-		palm->m.romAtZero = false;
-		put(palm->m.registers + (address - REGISTERS), data, upper, lower);
+	if (address < REGISTERS && hasColour(palm) && in(&palm->map.b[0], address)) {
+		uint32_t const at = address - palm->map.b[0].base;
+		if (at & S1D_SELECT) {
+			uint32_t const byte = at & (S1D_SELECT - 2);
+			if (byte < S1D_MEMORY) {
+				put(palm->m.lcd.memory + byte, data, upper, lower);
+			}
+			return;
+		}
+		if (upper) {
+			s1dWriteRegister(&palm->m.lcd, at & 0xfe, (uint8_t) (data >> 8));
+		}
+		if (lower) {
+			s1dWriteRegister(&palm->m.lcd, (at & 0xfe) | 1, (uint8_t) data);
+		}
 	}
 	if (palm->seen) {
 		palm->seen(address, data, upper, lower, true);
+	}
+	if (address >= REGISTERS) {
+		dbWrite(&palm->m.db, &palm->board, address - REGISTERS, data, upper, lower);
+	}
+}
+
+// --- The board: what is on the chip's pins
+
+// The touch chip's twelve-bit answers
+static uint16_t touchValue(const struct Palm* palm, unsigned channel) {
+	const struct PalmInput* const input = &palm->m.input;
+	switch (channel) {
+	case 1: return input->pen ? (uint16_t) (3700 - input->penY * 15) : 0;   // where it is touched, down
+	case 5: return input->pen ? (uint16_t) (3700 - input->penX * 21) : 0;   // and across
+	case 2: return 1680;   // the battery, a quarter of it against 2.5 volts: 4.1 volts
+	case 6: return 0;
+	default: return 2048;
+	}
+}
+
+static uint16_t touchExchange(void* context, uint16_t out, unsigned bits) {
+	struct Palm* const palm = context;
+	struct PalmTouch* const t = &palm->m.touch;
+	uint16_t in = 0;
+	while (bits--) {
+		in = (uint16_t) (in << 1 | t->out >> 15);
+		t->out = (uint16_t) (t->out << 1);
+		unsigned const bit = out >> bits & 1;
+		if (t->bits || bit) {   // (a command starts at its first 1)
+			t->command = (uint8_t) (t->command << 1 | bit);
+			if (++t->bits == 8) {
+				uint16_t value = touchValue(palm, t->command >> 4 & 7);
+				if (t->command & 8) {
+					value &= 0xff0;
+				}
+				t->out = (uint16_t) (value << 3);
+				t->asleepAfter = !(t->command & 1);
+				t->bits = 0;
+			}
+		}
+	}
+	return in;
+}
+
+static uint16_t cardExchange(void* context, uint16_t out, unsigned bits) {
+	(void) context;
+	(void) out;
+	return (uint16_t) ((1u << bits) - 1);   // no card
+}
+
+// The m500 series' buttons, in three rows of four: a row is chosen by pulling its pin of port K low, and its buttons
+// pull port D's low then
+static uint8_t keys(const struct Palm* palm) {
+	static const uint8_t rows[3][4] = {
+		{ PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN, 0, 0 }, { PALM_POWER, 0, 0, 0 },
+	};
+	uint8_t const chosen = (uint8_t) ~dbOutputs(&palm->m.db, DB_PORT_K);
+	uint8_t p = 0xff;
+	for (int row = 0; row < 3; row++) {
+		for (int i = 0; i < 4 && (chosen & 0x20 << row); i++) {
+			if (palm->m.input.buttons & rows[row][i]) {
+				p &= (uint8_t) ~(1 << i);
+			}
+		}
+	}
+	return p;
+}
+
+static uint8_t pins(void* context, enum DbPort port) {
+	const struct Palm* const palm = context;
+	uint8_t p = port == DB_PORT_D ? keys(palm) : 0xff;
+	if (port == DB_PORT_F && palm->m.input.pen && palm->m.touch.asleepAfter) {
+		p &= (uint8_t) ~2;   // the touch chip's interrupt
+	}
+	return p;
+}
+
+static void driven(void* context, enum DbPort port) {
+	(void) context;
+	(void) port;   // (dbPins follows, which looks at the buttons again)
+}
+
+static void mapped(void* context) {
+	struct Palm* const palm = context;
+	palm->map = dbMap(&palm->m.db);
+}
+
+static void ticked(void* context, uint32_t high, uint32_t clocks) {
+	struct Palm* const palm = context;
+	if (palm->sample < PALM_FRAME_TICKS) {
+		// How long the pin was high, less its average, as the speaker's capacitor takes it away
+		int32_t const level = (int32_t) ((uint64_t) (high < clocks ? high : clocks) * 0x4000 / clocks);
+		palm->m.hum += ((level << 12) - palm->m.hum) >> 9;
+		int32_t const out = level - (palm->m.hum >> 12);
+		palm->samples[palm->sample * 2] = palm->samples[palm->sample * 2 + 1] = (int16_t) out;
+		palm->sample++;
 	}
 }
 
 // --- Running
 
-static void resetChips(struct Palm* palm) {
-	memset(&palm->m, 0, sizeof(palm->m));
-	palm->m.tickClocks = 506;   // 16.58 MHz
-	palm->m.romAtZero = true;
+static void resetChips(struct Palm* palm, bool power) {
+	dbReset(&palm->m.db, power);
+	s1dReset(&palm->m.lcd);
+	memset(&palm->m.touch, 0, sizeof(palm->m.touch));
+	palm->m.touch.asleepAfter = 1;
+	mapped(palm);
 }
 
 void palmPower(struct Palm* palm) {
 	memset(palm->ram, 0, sizeof(palm->ram));
-	resetChips(palm);
+	memset(&palm->m, 0, sizeof(palm->m));
+	palm->board = (struct DbBoard) { palm, pins, driven, touchExchange, cardExchange, mapped, ticked };
+	resetChips(palm, true);
 	palmCpuPower(palm);
 }
 
 void palmReset(struct Palm* palm) {
-	resetChips(palm);
+	resetChips(palm, false);
 	palmCpuReset();
 }
 
-void palmRunFrame(struct Palm* palm) {
-	palm->m.frameEnd += (uint64_t) palm->m.tickClocks * PALM_FRAME_TICKS;
-	palmCpuRun();
-	memset(palm->samples, 0, sizeof(palm->samples));
+static void draw(struct Palm* palm) {
 	memset(palm->picture, 0, sizeof(palm->picture));
+	if (hasColour(palm)) {
+		s1dDraw(&palm->m.lcd, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
+	}
+}
+
+void palmRunFrame(struct Palm* palm) {
+	palm->m.input = palm->input;
+	dbPins(&palm->m.db, &palm->board);
+	palm->sample = 0;
+	palm->m.frameEnd = palm->m.db.tick + PALM_FRAME_TICKS;
+	palmCpuRun();
+	draw(palm);
 }
 
 // --- States: a header, the machine, the processor and the memory the model has
 
-enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 1, HEADER = 3 * sizeof(uint32_t) };
+enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 2, HEADER = 3 * sizeof(uint32_t) };
 
 size_t palmStateSize(const struct Palm* palm) {
 	return HEADER + sizeof(palm->m) + palmCpuStateSize() + palmModels[palm->model].ramSize;
@@ -165,16 +304,13 @@ bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 	struct PalmState* const m = &palm->m;
 	memcpy(m, in, sizeof(*m));
 	in += sizeof(*m);
-	// (A made-up one: no more than a frame to run, and a clock that could be the machine's)
+	// (A made-up one: what is made from its numbers is made in range)
 	unsigned char flag;
-	memcpy(&flag, &m->romAtZero, 1);
-	m->romAtZero = flag != 0;
-	if (m->tickClocks < 1 || m->tickClocks > 4096) {
-		m->tickClocks = 506;
-	}
-	if (m->clock > UINT64_MAX / 2 || m->frameEnd > m->clock + 4096u * PALM_FRAME_TICKS || m->frameEnd + 4096 < m->clock) {
-		m->frameEnd = m->clock = 0;
-	}
+	memcpy(&flag, &m->input.pen, 1);
+	m->input.pen = flag != 0;
+	m->touch.bits &= 7;
+	dbLoaded(&m->db);
+	mapped(palm);
 	palmCpuStateLoad(in);
 	memcpy(palm->ram, in + palmCpuStateSize(), palmModels[palm->model].ramSize);
 	return true;

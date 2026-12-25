@@ -5,7 +5,8 @@
 // Headless runner: palmrun <system ROM> <frames> [picture.ppm]
 // Runs a Palm for a number of frames and prints a line: the CRC-32s of the last picture, of every picture, the
 // sound and the memory, and the processor's PC. In the environment:
-//   SEEN=n      the first n accesses to registers, or to an address nothing answers, and where the program was
+//   SEEN=n      the first n different accesses to registers, or to an address nothing answers, and where the program was;
+//   SEENFROM=n  from frame n on
 //   CPU=1       the processor's registers, at the end
 //   DUMP=file   the memory, at the end
 //   INPUT="300+b4 310-b4 400+p80,90 420-p"  buttons (their bits, in hexadecimal) and the stylus, pressed and let go,
@@ -20,8 +21,15 @@
 
 static struct Palm palm;
 static long seenLeft;
+static uint32_t seenBefore[1 << 16];
 
 static void seen(uint32_t address, uint16_t data, bool upper, bool lower, bool write) {
+	// (Each once: the same place doing the same again is a loop)
+	uint32_t const what = (palmCpuPc() * 31 + address) * 0x9e3779b1u ^ data * 0x85ebca6bu ^ write;
+	if (seenLeft <= 0 || seenBefore[what >> 16] == what) {
+		return;
+	}
+	seenBefore[what >> 16] = what;
 	if (seenLeft-- > 0) {
 		printf("%08x %s %08x%s ", (unsigned) palmCpuPc(), write ? "write" : "read ", (unsigned) address + !upper, upper && lower ? ".w" : ".b");
 		printf(upper && lower ? "%04x\n" : "%02x\n", upper && lower ? data : upper ? data >> 8 : data & 0xff);
@@ -72,7 +80,6 @@ int main(int argc, char** argv) {
 	}
 	if (getenv("SEEN")) {
 		seenLeft = atol(getenv("SEEN"));
-		palm.seen = seen;
 	}
 	palmPower(&palm);
 	uint8_t* const state = malloc(palmStateSize(&palm));
@@ -80,6 +87,9 @@ int main(int argc, char** argv) {
 	int const frames = atoi(argv[2]);
 	for (int frame = 0; frame < frames; frame++) {
 		giveInput(getenv("INPUT"), frame);
+		if (seenLeft > 0 && frame == (getenv("SEENFROM") ? atoi(getenv("SEENFROM")) : 0)) {
+			palm.seen = seen;
+		}
 		if (getenv("STATES") && frame % 10 == 9) {
 			palmSaveState(&palm, state);
 			memset(&palm.m, 0xa5, sizeof(palm.m));

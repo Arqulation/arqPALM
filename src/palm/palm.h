@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "dragonball.h"
+#include "s1d13706.h"
+
 enum {
 	// The machine's 32.768 kHz crystal is what it tells time by, and the system clock is a whole multiple of it, so a
 	// frame here is a whole number of its ticks: 546, which is 60.015 frames a second
@@ -18,7 +21,6 @@ enum {
 	PALM_WIDTH = 160, PALM_HEIGHT = 160,   // the screen
 	PALM_SILK = 60,                        // the printed strip under it: the handwriting area and its buttons
 	PALM_ROM_SIZE = 4 << 20, PALM_RAM_SIZE = 16 << 20,   // the most any has
-	PALM_REGISTERS = 0x1000,
 };
 
 enum PalmModelId { PALM_M515, PALM_M500, PALM_MODELS };
@@ -44,19 +46,30 @@ struct PalmInput {
 	int16_t penX, penY; // these dots of the screen and the strip under it
 };
 
+// The touch chip, an ADS7846: a command goes in a bit at a time, and what it asked for comes out after it
+struct PalmTouch {
+	uint8_t command, bits;   // of the command, so far
+	uint8_t asleepAfter;     // the last command lets it ask for an interrupt when touched
+	uint16_t out;
+};
+
 // What a save state holds, with the memory and the processor's registers
 struct PalmState {
-	uint64_t clock;        // system clocks since power-on
-	uint64_t frameEnd;
-	uint32_t tickClocks;   // system clocks in a tick of the crystal
-	bool romAtZero;        // since a reset, until the first chip select is set up, the ROM answers everywhere
-	uint8_t registers[PALM_REGISTERS];
+	struct DbState db;
+	struct S1dState lcd;
+	struct PalmTouch touch;
+	struct PalmInput input;
+	uint32_t frameEnd;     // the crystal's tick a frame ends at
+	int32_t hum;           // the sound's average, which a speaker doesn't give
 };
 
 struct Palm {
 	enum PalmModelId model;
 	struct PalmInput input;
 	struct PalmState m;
+	struct DbMap map;    // made from the chip selects
+	struct DbBoard board;
+	int sample;          // of this frame, the next
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
 	int16_t samples[PALM_FRAME_TICKS * 2];   // a stereo pair for each tick of the crystal
 	uint32_t romStart;   // where in the ROM it starts from a reset

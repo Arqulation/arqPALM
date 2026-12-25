@@ -18,8 +18,8 @@ static jmp_buf faultJump;
 
 #define m68k cpu
 #define M68K_ADDRESS_MASK 0xffffffffu
-#define M68K_IDLE(clocks) (machine->m.clock += (clocks))
-#define M68K_WAIT(clocks) (machine->m.clock += (clocks))
+#define M68K_IDLE(clocks) (machine->m.db.clock += (clocks))
+#define M68K_WAIT(clocks) (machine->m.db.clock += (clocks))
 #define M68K_READ(upper, lower, address, data) palmRead(machine, (address), (upper), (lower))
 #define M68K_WRITE(upper, lower, address, data) palmWrite(machine, (address), (data), (upper), (lower))
 #define M68K_LOCKABLE 1
@@ -48,12 +48,39 @@ void palmCpuPower(struct Palm* palm) {
 	palmCpuReset();
 }
 
+// With the trace bit set as it starts, an instruction is followed by an exception; not one that was refused, though:
+// the bit is off then, by its own exception, with nothing else about the instruction to have turned it off
+static void traced(void) {
+	bool const wasSupervisor = cpu.r.s;
+	m68kInstruction();
+	uint16_t const op = cpu.r.ird;
+	bool const traps = (op & 0xfff0) == 0x4e40 || op == 0x4e76 || (op & 0xf1c0) == 0x4180 || (op & 0xf0c0) == 0x80c0;
+	bool const setsStatus = op == 0x4e72 || op == 0x4e73 || (op & 0xffc0) == 0x46c0 || op == 0x027c || op == 0x0a7c;
+	if (cpu.r.t || traps || (setsStatus && wasSupervisor)) {
+		m_exception(Exception_Trap, Vector_Trace, 0);
+	}
+}
+
 void palmCpuRun(void) {
+	struct DbState* const db = &machine->m.db;
 	// An address error longjmps back here, its exception due before the next instruction
 	setjmp(faultJump);
-	while (machine->m.clock < machine->m.frameEnd) {
-		if (cpu.r.stop || cpu.r.halt) {
-			machine->m.clock = machine->m.frameEnd;   // (nothing can wake it yet)
+	while (db->tick != machine->m.frameEnd) {
+		if (db->clock >= db->next) {
+			dbRun(db, &machine->board);
+			if (__builtin_expect(db->resetAsked, 0)) {
+				palmReset(machine);
+			}
+			continue;
+		}
+		if (__builtin_expect(db->asleep | db->cpuOff, 0)) {
+			db->clock = db->next;
+		} else if (db->level > cpu.r.i && !cpu.r.halt) {
+			m68kInterrupt(dbVector(db), db->level);
+		} else if (cpu.r.stop || cpu.r.halt) {
+			db->clock = db->next;
+		} else if (__builtin_expect(cpu.r.t, 0)) {
+			traced();
 		} else {
 			m68kInstruction();
 		}
