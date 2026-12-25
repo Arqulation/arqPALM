@@ -13,6 +13,7 @@
 
 #include "dragonball.h"
 #include "files.h"
+#include "mediaq.h"
 #include "sed1375.h"
 
 enum {
@@ -26,7 +27,7 @@ enum {
 
 enum PalmModelId { PALM_M515, PALM_M505, PALM_VX, PALM_V, PALM_M100, PALM_M130, PALM_VISOR, PALM_IIIC, PALM_III, PALM_PRO, PALM_PERSONAL, PALM_PILOT, PALM_MODELS };
 
-enum PalmScreen { PALM_GREY /* the DragonBall itself */, PALM_S1D13706, PALM_SED1375 };
+enum PalmScreen { PALM_GREY /* the DragonBall itself */, PALM_S1D13706, PALM_SED1375, PALM_MEDIAQ };
 
 struct PalmModel {
 	const char* key;    // as the core's option has it

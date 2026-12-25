@@ -29,7 +29,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(arq_palm STATIC src/palm/palm.c src/palm/cpu.c src/palm/dragonball.c src/palm/s1d13706.c src/palm/sed1375.c src/palm/strip.c src/palm/files.c src/palm/loader.c src/palm/keep.c)
+add_library(arq_palm STATIC src/palm/palm.c src/palm/cpu.c src/palm/dragonball.c src/palm/s1d13706.c src/palm/sed1375.c src/palm/mediaq.c src/palm/strip.c src/palm/files.c src/palm/loader.c src/palm/keep.c)
 target_include_directories(arq_palm PUBLIC src)
 target_link_libraries(arq_palm PUBLIC arqulators-m68k arqulators-common ZLIB::ZLIB)
 target_compile_options(arq_palm PRIVATE -O3 -falign-functions=64)

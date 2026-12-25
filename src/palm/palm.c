@@ -17,7 +17,7 @@ const struct PalmModel palmModels[PALM_MODELS] = {
 	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
 	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_B, DB_PORT_B, DB_PORT_B }, { 0x01, 0x08, 0x40 },
 		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, PALM_GREY },
-	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
+	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_MEDIAQ },
 	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_D, DB_PORT_G, DB_PORT_G }, { 0x08, 0x10, 0x08 },
 		{ { PALM_POWER, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_APP1, PALM_APP2, PALM_APP3 } }, 0, 2, 3000, PALM_GREY },
 	[PALM_IIIC] = { "iiic", "Palm IIIc", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_C, DB_PORT_C, DB_PORT_C }, { 0x01, 0x02, 0x04 },
@@ -125,6 +125,9 @@ static inline void put(uint8_t* p, uint16_t data, bool upper, bool lower) {
 
 static inline bool in(const struct DbWindow* w, uint32_t address) { return w->on && address - w->base < w->size; }
 
+// The m130's screen controller has its memory and registers after the machine's own memory: no other model needs as much
+static uint8_t* mediaQ(struct Palm* palm) { return palm->ram + palmModels[palm->model].ramSize; }
+
 static enum PalmScreen screenOf(const struct Palm* palm) { return (enum PalmScreen) palmModels[palm->model].screen; }
 
 // The screen controller says when it is between pictures; one takes the time of a frame here, its last eighth blank
@@ -146,6 +149,9 @@ static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint3
 	}
 	if (address >= REGISTERS) {
 		data = dbRead(&palm->m.db, &palm->board, address - REGISTERS, upper, lower);
+	} else if (screenOf(palm) == PALM_MEDIAQ && in(&palm->map.b[0], address)) {
+		uint32_t const at = address - palm->map.b[0].base;
+		data = at < MQ_WINDOW ? mqRead(mediaQ(palm), at) : 0;
 	} else if (screenOf(palm) == PALM_SED1375 && in(&palm->map.b[0], address)) {
 		uint32_t const at = (address - palm->map.b[0].base) & (SED_SIZE - 2);
 		data = upper ? (uint16_t) (sedRead(&palm->m.lcd, at, blanking(palm)) << 8) : 0;
@@ -193,7 +199,15 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 		palmWindowWrite(palm, address, data, upper, lower);
 		return;
 	}
-	if (address < REGISTERS && screenOf(palm) == PALM_SED1375 && in(&palm->map.b[0], address)) {
+	if (address < REGISTERS && screenOf(palm) == PALM_MEDIAQ && in(&palm->map.b[0], address)) {
+		uint32_t const at = address - palm->map.b[0].base;
+		if (at < MQ_WINDOW) {
+			mqWrite(mediaQ(palm), at, data, upper, lower);
+		}
+		if (at < MQ_MEMORY) {
+			return;
+		}
+	} else if (address < REGISTERS && screenOf(palm) == PALM_SED1375 && in(&palm->map.b[0], address)) {
 		uint32_t const at = (address - palm->map.b[0].base) & (SED_SIZE - 2);
 		if (upper) {
 			sedWrite(&palm->m.lcd, at, (uint8_t) (data >> 8));
@@ -368,6 +382,9 @@ static void ticked(void* context, uint32_t high, uint32_t clocks) {
 static void resetChips(struct Palm* palm, bool power) {
 	dbReset(&palm->m.db, (enum DbChip) palmModels[palm->model].chip, power);
 	(screenOf(palm) == PALM_SED1375 ? sedReset : s1dReset)(&palm->m.lcd);
+	if (screenOf(palm) == PALM_MEDIAQ) {
+		memset(mediaQ(palm) + MQ_MEMORY, 0, MQ_SIZE - MQ_MEMORY);
+	}
 	memset(&palm->m.touch, 0, sizeof(palm->m.touch));
 	palm->m.touch.asleepAfter = 1;
 	mapped(palm);
@@ -390,6 +407,8 @@ void palmReset(struct Palm* palm) {
 static void draw(struct Palm* palm) {
 	if (screenOf(palm) == PALM_S1D13706) {
 		s1dDraw(&palm->m.lcd, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
+	} else if (screenOf(palm) == PALM_MEDIAQ) {
+		mqDraw(mediaQ(palm), palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
 	} else if (screenOf(palm) == PALM_SED1375) {
 		sedDraw(&palm->m.lcd, palm->picture, PALM_WIDTH, PALM_HEIGHT, PALM_WIDTH);
 	} else {
@@ -410,8 +429,10 @@ void palmRunFrame(struct Palm* palm) {
 
 enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 4, HEADER = 3 * sizeof(uint32_t) };
 
+static size_t memorySize(const struct Palm* palm) { return palmModels[palm->model].ramSize + (screenOf(palm) == PALM_MEDIAQ ? MQ_SIZE : 0); }
+
 size_t palmStateSize(const struct Palm* palm) {
-	return HEADER + sizeof(palm->m) + palmCpuStateSize() + palmModels[palm->model].ramSize;
+	return HEADER + sizeof(palm->m) + palmCpuStateSize() + memorySize(palm);
 }
 
 void palmSaveState(const struct Palm* palm, uint8_t* out) {
@@ -421,7 +442,7 @@ void palmSaveState(const struct Palm* palm, uint8_t* out) {
 	memcpy(out, &palm->m, sizeof(palm->m));
 	out += sizeof(palm->m);
 	palmCpuStateSave(out);
-	memcpy(out + palmCpuStateSize(), palm->ram, palmModels[palm->model].ramSize);
+	memcpy(out + palmCpuStateSize(), palm->ram, memorySize(palm));
 }
 
 bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
@@ -446,6 +467,6 @@ bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 	dbLoaded(&m->db);
 	mapped(palm);
 	palmCpuStateLoad(in);
-	memcpy(palm->ram, in + palmCpuStateSize(), palmModels[palm->model].ramSize);
+	memcpy(palm->ram, in + palmCpuStateSize(), memorySize(palm));
 	return true;
 }
