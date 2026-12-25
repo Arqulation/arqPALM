@@ -11,6 +11,7 @@ enum {
 	COMMAND = 0x200, SIZE = 0x204, TO = 0x208, FROM = 0x20c, CLEAR = 0x210, ONES = 0x21c, ZEROS = 0x220, ALIGN = 0x224,
 	ENGINE_STRIDE = 0x228, ENGINE_BASE = 0x22c, PATTERN = 0x240, FORE = 0x248, BACK = 0x24c,
 	ORDER = 0x380,                               // bit 0: the processor's words are taken as they are, not byte by byte
+	IDENTITY = 0x400, CLASS = 0x408,             // as a PCI card has them
 	PALETTE = 0x800, DATA = 0xc00, DATA_END = 0x1000,
 	SKIP = MQ_REGISTERS, ACROSS = MQ_REGISTERS + 4, DOWN = MQ_REGISTERS + 8, WAITS = MQ_REGISTERS + 12,
 };
@@ -170,11 +171,14 @@ static void data(uint8_t* mq, uint8_t first, uint8_t second) {
 }
 
 uint16_t mqRead(const uint8_t* mq, uint32_t at) {
-	if (at >= MQ_MEMORY && at - MQ_MEMORY == STATUS) {
-		return 0x1010;   // it is done with everything at once: there is room for 16 in both
+	if (at < MQ_MEMORY) {
+		return (uint16_t) (mq[at] << 8 | mq[at + 1]);
 	}
-	bool const turned = at >= MQ_MEMORY && mq[MQ_MEMORY + ORDER] & 1;
-	return (uint16_t) (mq[at + !turned] | mq[at + turned] << 8);
+	uint32_t const r = (at - MQ_MEMORY) & ~3u;
+	uint32_t const v = r == STATUS ? 0x1010          // it is done with everything at once: there is room for 16 in both
+		: r == IDENTITY ? 0x01204d51 : r == CLASS ? 0x03800000 : reg(mq, r);
+	uint16_t const half = (uint16_t) (at & 2 ? v >> 16 : v);
+	return mq[MQ_MEMORY + ORDER] & 1 ? half : (uint16_t) (half << 8 | half >> 8);
 }
 
 void mqWrite(uint8_t* mq, uint32_t at, uint16_t word, bool upper, bool lower) {
