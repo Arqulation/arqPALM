@@ -13,6 +13,7 @@
 
 enum {
 	T3_ROM_SIZE = 16 << 20,
+	ZODIAC_ROM_SIZE = 8192000,
 	T3_RAM_SIZE = 64 << 20,
 	T3_WIDTH = 320,
 	T3_HEIGHT = 480,
@@ -104,6 +105,34 @@ struct T3Chip {
 	uint32_t plain[32][64];
 };
 
+// The Zodiac's chip instead, Motorola's MC9328MX1 (mx1.c)
+enum { MX1_RAM_SIZE = 32 << 20 };
+struct Mx1Timer {
+	uint32_t control, prescale, compare, count, part;
+	uint32_t status, seen;
+};
+struct Mx1Port {
+	uint32_t direction, data, in, sense[2], mask, status;
+	uint32_t other[32];
+};
+struct Mx1 {
+	uint64_t source, force, enabled, fast;
+	uint32_t interruptControl, level, priority[8];
+	struct Mx1Timer timer[2];
+	struct Mx1Port port[4];
+	uint32_t rtc, rtcAlarm, rtcStatus, rtcEnabled, samples, samplePart;
+	uint32_t clocks[9];
+	// The units that only keep what is written, by their page
+	uint32_t plain[64][64];
+};
+
+// Its graphics chip (w4200.c), with memory of its own that is here in the machine's
+enum { W4200_AT = 0x16000000, W4200_WINDOW = 0x1000000, W4200_MEMORY_AT = 40 << 20, W4200_MEMORY_SIZE = 8 << 20 };
+struct W4200 {
+	uint32_t settings[64];
+	uint32_t registers[4096];
+};
+
 // The memory card's slot (slot.c): its chip, and what the card is at
 struct T3Slot {
 	uint16_t command[3], control, pins, pinLets, index;
@@ -148,6 +177,10 @@ struct T3 {
 	struct T3Control cp;
 	struct T3Chip chip;
 	struct T3Slot slot;
+	// Which machine it is, by its ROM: the Zodiac or the Tungsten T3
+	bool zodiac;
+	struct Mx1 mx1;
+	struct W4200 w4200;
 	uint64_t instructions;
 	bool idle;
 	bool asleep;
@@ -244,6 +277,19 @@ uint32_t t3ChipRead(struct T3*, uint32_t physical, int size);
 void t3ChipWrite(struct T3*, uint32_t physical, uint32_t value, int size);
 uint32_t t3NextEvent(const struct T3*);
 void t3Interrupt(struct T3*, int number, bool on);
+// w4200.c, by what is in its window
+void w4200Reset(struct T3*);
+uint8_t* w4200Memory(struct T3*, uint32_t at);
+uint32_t w4200Read(struct T3*, uint32_t at);
+void w4200Write(struct T3*, uint32_t at, uint32_t value, uint32_t mask);
+// mx1.c
+void mx1Reset(struct T3*);
+uint8_t* mx1Memory(struct T3*, uint32_t physical, bool write);
+uint32_t mx1Read(struct T3*, uint32_t physical, int size);
+void mx1Write(struct T3*, uint32_t physical, uint32_t value, int size);
+void mx1Run(struct T3*, uint32_t ticks);
+uint32_t mx1NextEvent(const struct T3*);
+void mx1Pin(struct T3*, int port, int pin, bool high);
 // Row by row, as they are wired; the names are the system's own for what each reports
 enum T3Button {
 	T3_BUTTON_1 = 0, T3_BUTTON_UP = 1,

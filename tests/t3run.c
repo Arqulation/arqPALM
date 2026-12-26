@@ -81,12 +81,13 @@ int main(int argc, char** argv) {
 	FILE* f = argc > 2 ? fopen(argv[1], "rb") : NULL;
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	uint8_t* const rom = malloc(T3_ROM_SIZE);
-	if (!f || fread(rom, 1, T3_ROM_SIZE, f) != T3_ROM_SIZE) {
+	size_t const romSize = f ? fread(rom, 1, T3_ROM_SIZE, f) : 0;
+	if (romSize != T3_ROM_SIZE && romSize != ZODIAC_ROM_SIZE) {
 		fprintf(stderr, "t3run <rom> <frames> [picture.ppm]\n");
 		return 1;
 	}
 	fclose(f);
-	struct T3* const t3 = t3Create(rom, T3_ROM_SIZE);
+	struct T3* const t3 = t3Create(rom, romSize);
 	only = getenv("ONLY");
 	logs = getenv("LOG") ? atol(getenv("LOG")) : 0;
 	logFrom = getenv("LOGFROM") ? strtoull(getenv("LOGFROM"), NULL, 0) : 0;

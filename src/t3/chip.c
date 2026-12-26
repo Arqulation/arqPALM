@@ -96,6 +96,9 @@ static void rtcInterrupts(struct T3* t3) {
 }
 
 uint32_t t3NextEvent(const struct T3* t3) {
+	if (t3->zodiac) {
+		return mx1NextEvent(t3);
+	}
 	const struct T3Chip* const c = &t3->chip;
 	uint32_t next = T3_CLOCK - c->rtcPart;
 	for (int i = 0; i < 4; ++i) {
@@ -109,6 +112,10 @@ uint32_t t3NextEvent(const struct T3* t3) {
 }
 
 void t3ChipRun(struct T3* t3, uint32_t ticks) {
+	if (t3->zodiac) {
+		mx1Run(t3, ticks);
+		return;
+	}
 	struct T3Chip* const c = &t3->chip;
 	if (c->wire.leaving && --c->wire.leaving == 0) {
 		c->wire.status &= ~5u;
@@ -674,6 +681,9 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 }
 
 uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
+	if (t3->zodiac) {
+		return mx1Read(t3, physical, size);
+	}
 	if (physical >> 24 == 8) {   // (each of its registers is read once, as that changes some)
 		uint32_t const value = t3SlotRead(t3, physical) | (size == 4 ? (uint32_t) t3SlotRead(t3, physical + 2) << 16 : 0);
 		say(t3, "read", physical, value);
@@ -686,6 +696,10 @@ uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
 }
 
 void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
+	if (t3->zodiac) {
+		mx1Write(t3, physical, value, size);
+		return;
+	}
 	value = size == 4 ? value : value & ((1u << size * 8) - 1);
 	say(t3, "write", physical, value);
 	if (physical >> 24 == 8) {
@@ -747,6 +761,9 @@ void t3ChipReset(struct T3* t3) {
 	// 4.1 volts through the chip's divider by 5, of its 2.5 volts
 	t3->chip.codec.battery = 0x540;
 	t3->chip.codec.aux = 0x800;
+	if (t3->zodiac) {
+		mx1Reset(t3);
+	}
 }
 
 // The picture the LCD unit's first channel reads: frames of dots by the palette or of 16 bits, and the palette in between

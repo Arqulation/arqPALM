@@ -97,6 +97,9 @@ void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
 
 // What stands at a physical address: memory, or NULL for the chip's registers and what isn't there
 uint8_t* t3Memory(struct T3* t3, uint32_t physical, bool write) {
+	if (t3->zodiac) {
+		return mx1Memory(t3, physical, write);
+	}
 	if (physical < 0x04000000) {
 		return write ? NULL : t3->rom + (physical & (T3_ROM_SIZE - 1));
 	}
@@ -380,7 +383,7 @@ static bool cpRead(struct T3* t3, uint32_t opcode, uint32_t* value) {
 	}
 	switch (n) {
 	case 0:
-		*value = two == 1 ? 0x0b1aa1aa : 0x69052d06;
+		*value = t3->zodiac ? (two == 1 ? 0x0d172172 : 0x41129200) : two == 1 ? 0x0b1aa1aa : 0x69052d06;
 		break;
 	case 1:
 		*value = two == 1 ? cp->auxiliary : cp->control;
@@ -471,6 +474,10 @@ static bool cpWrite(struct T3* t3, uint32_t opcode, uint32_t value) {
 		break;
 	case 7:
 		t3->code.tag = NO_PAGE;
+		if (t3->zodiac && (opcode & 15) == 0 && two == 4) {   // waits for an interrupt
+			t3->idle = true;
+			t3->left = 0;
+		}
 		break;
 	case 8:
 		t3ForgetPages(t3);
@@ -668,7 +675,7 @@ uint32_t t3Peek(struct T3* t3, uint32_t address, int size) {
 
 struct T3* t3Create(const uint8_t* rom, size_t size) {
 	struct T3* const t3 = calloc(1, sizeof(*t3));
-	if (!t3 || size != T3_ROM_SIZE) {
+	if (!t3 || (size != T3_ROM_SIZE && size != ZODIAC_ROM_SIZE)) {
 		free(t3);
 		return NULL;
 	}
@@ -679,8 +686,12 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 		t3Destroy(t3);
 		return NULL;
 	}
+	memset(t3->rom, 0xff, T3_ROM_SIZE);
 	memcpy(t3->rom, rom, size);
-	t3PrepareRom(t3->rom);
+	t3->zodiac = size == ZODIAC_ROM_SIZE;
+	if (!t3->zodiac) {
+		t3PrepareRom(t3->rom);
+	}
 	for (int i = 0; i < T3_DECODED; ++i) {
 		t3->decoded[i].address = NO_PAGE;
 	}

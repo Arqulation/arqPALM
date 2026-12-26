@@ -1,0 +1,519 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
+#include "t3.h"
+
+#include <string.h>
+
+// The units of Motorola's MC9328MX1 that the Zodiac's system uses. Its interrupt controller has 64 sources, which here end in the
+// two lines of the processor: bits 0 and 1 of the T3's, the second the fast one
+
+enum {
+	INT_PORT_A = 11, INT_PORT_B = 12, INT_PORT_C = 13, INT_LCD = 14, INT_RTC = 17, INT_RTC_SAMPLE = 18, INT_TIMER2 = 58, INT_TIMER1 = 59,
+	INT_PORT_D = 62,
+};
+enum { LINE_NORMAL = 1, LINE_FAST = 2 };
+enum { RTC_STOPWATCH = 1, RTC_MINUTE = 2, RTC_ALARM = 4, RTC_DAY = 8, RTC_SECOND = 16, RTC_HOUR = 32, RTC_TWICE = 128 };
+enum { FIRST_BANK = 0x08000000, FLASH = 0x10000000, INNER = 0x00300000, INNER_SIZE = 128 << 10 };
+
+static void say(struct T3* t3, const char* what, uint32_t address, uint32_t value) {
+	if (t3->log) {
+		t3->log(t3, what, address, value);
+	}
+}
+
+uint8_t* mx1Memory(struct T3* t3, uint32_t physical, bool write) {
+	if (physical >= FIRST_BANK && physical < FIRST_BANK + (64u << 20)) {
+		return t3->ram + (physical & (MX1_RAM_SIZE - 1));
+	}
+	if (physical - INNER < INNER_SIZE) {
+		return t3->ram + MX1_RAM_SIZE + (physical - INNER);
+	}
+	// The flash is also at 0, where the chip starts
+	if (physical < 0x00100000 || physical - FLASH < T3_ROM_SIZE) {
+		return write ? NULL : t3->rom + (physical & (T3_ROM_SIZE - 1));
+	}
+	if (physical - W4200_AT < W4200_WINDOW) {
+		return w4200Memory(t3, physical - W4200_AT);
+	}
+	return NULL;
+}
+
+static uint64_t sources(const struct Mx1* m) { return m->source | m->force; }
+
+static unsigned priority(const struct Mx1* m, int source) { return m->priority[7 - source / 8] >> source % 8 * 4 & 15; }
+
+// The normal interrupt to take first, or -1
+static int chosen(const struct Mx1* m) {
+	uint64_t const all = sources(m) & m->enabled & ~m->fast;
+	int best = -1;
+	for (int i = 63; i >= 0 && all; --i) {
+		if ((all >> i & 1) && (m->level == 31 || priority(m, i) > m->level) && (best < 0 || priority(m, i) > priority(m, best))) {
+			best = i;
+		}
+	}
+	return best;
+}
+
+static void lines(struct T3* t3) {
+	const struct Mx1* const m = &t3->mx1;
+	t3->chip.intPending = (chosen(m) >= 0 ? LINE_NORMAL : 0) | (sources(m) & m->enabled & m->fast ? LINE_FAST : 0);
+}
+
+static void source(struct T3* t3, int number, bool on) {
+	struct Mx1* const m = &t3->mx1;
+	uint64_t const bit = 1ull << number;
+	m->source = on ? m->source | bit : m->source & ~bit;
+	lines(t3);
+}
+
+static uint32_t portLevels(const struct Mx1Port* p) { return (p->data & p->direction) | (p->in & ~p->direction); }
+
+static void portMoved(struct T3* t3, int number, uint32_t before) {
+	static const uint8_t ints[4] = { INT_PORT_A, INT_PORT_B, INT_PORT_C, INT_PORT_D };
+	struct Mx1Port* const p = &t3->mx1.port[number];
+	uint32_t const now = portLevels(p);
+	for (int i = 0; i < 32; ++i) {
+		bool const high = now >> i & 1, was = before >> i & 1;
+		bool asked = false;
+		switch (p->sense[i >> 4] >> (i & 15) * 2 & 3) {
+		case 0:
+			asked = high && !was;
+			break;
+		case 1:
+			asked = !high && was;
+			break;
+		case 2:
+			asked = high;
+			break;
+		case 3:
+			asked = !high;
+			break;
+		}
+		if (asked) {
+			p->status |= 1u << i;
+		}
+	}
+	source(t3, ints[number], p->status & p->mask);
+}
+
+void mx1Pin(struct T3* t3, int port, int pin, bool high) {
+	struct Mx1Port* const p = &t3->mx1.port[port];
+	uint32_t const before = portLevels(p);
+	p->in = high ? p->in | 1u << pin : p->in & ~(1u << pin);
+	portMoved(t3, port, before);
+}
+
+// The clocks: a 32.768 kHz crystal times 512, then each loop's own factor
+static uint32_t loopRate(uint32_t factors) {
+	uint32_t const whole = factors >> 10 & 15, part = factors & 0x3ff, of = (factors >> 16 & 0x3ff) + 1, by = (factors >> 26 & 15) + 1;
+	return (uint32_t) (2ull * 16777216 * ((whole < 5 ? 5 : whole) * (uint64_t) of + part) / of / by);
+}
+
+// How many times a second a timer counts
+static uint32_t timerRate(const struct Mx1* m, const struct Mx1Timer* t) {
+	uint32_t const peripheral = loopRate(m->clocks[3]) / ((m->clocks[8] & 15) + 1);
+	uint32_t const by = (t->prescale & 0xff) + 1;
+	if (!(t->control & 1)) {
+		return 0;
+	}
+	switch (t->control >> 1 & 7) {
+	case 0:
+	case 3:
+		return 0;
+	case 1:
+		return peripheral / by;
+	case 2:
+		return peripheral / 16 / by;
+	default:
+		return 32768 / by;
+	}
+}
+
+uint32_t mx1NextEvent(const struct T3* t3) {
+	const struct Mx1* const m = &t3->mx1;
+	uint32_t next = T3_CLOCK / 512 - m->samplePart;
+	for (int i = 0; i < 2; ++i) {
+		const struct Mx1Timer* const t = &m->timer[i];
+		uint32_t const rate = timerRate(m, t);
+		if (rate && (t->control & 16)) {
+			uint64_t const wait = ((uint64_t) (uint32_t) (t->compare - t->count) * T3_CLOCK - t->part + rate - 1) / rate;
+			if (wait && wait < next) {
+				next = (uint32_t) wait;
+			}
+		}
+	}
+	return next ? next : 1;
+}
+
+static void timerRun(struct T3* t3, int number, uint32_t ticks) {
+	struct Mx1Timer* const t = &t3->mx1.timer[number];
+	uint32_t const rate = timerRate(&t3->mx1, t);
+	uint64_t const all = t->part + (uint64_t) ticks * rate;
+	uint32_t const counts = (uint32_t) (all / T3_CLOCK), wait = t->compare - t->count;
+	t->part = (uint32_t) (all % T3_CLOCK);
+	t->count += counts;
+	if (counts && wait && wait <= counts) {
+		t->status |= 1;
+		if (!(t->control & 0x100)) {
+			t->count = t->compare == UINT32_MAX ? counts - wait : (counts - wait) % (t->compare + 1);
+		}
+	}
+	source(t3, number ? INT_TIMER2 : INT_TIMER1, (t->status & 1) && (t->control & 16));
+}
+
+static void rtcInterrupts(struct T3* t3) {
+	const struct Mx1* const m = &t3->mx1;
+	source(t3, INT_RTC, m->rtcStatus & m->rtcEnabled & 0xff);
+	source(t3, INT_RTC_SAMPLE, m->rtcStatus & m->rtcEnabled & 0xff00);
+}
+
+void mx1Run(struct T3* t3, uint32_t ticks) {
+	struct Mx1* const m = &t3->mx1;
+	timerRun(t3, 0, ticks);
+	timerRun(t3, 1, ticks);
+	m->samplePart += ticks;
+	while (m->samplePart >= T3_CLOCK / 512) {
+		m->samplePart -= T3_CLOCK / 512;
+		++m->samples;
+		uint32_t happened = 0;
+		for (int i = 0; i < 8; ++i) {   // 512 times a second, 256, ... 4
+			if (!(m->samples & ((1u << i) - 1))) {
+				happened |= 0x8000u >> i;
+			}
+		}
+		happened |= m->samples & 255 ? 0 : RTC_TWICE;
+		if (!(m->samples & 511)) {
+			uint32_t const now = ++m->rtc;
+			happened |= RTC_SECOND | (now % 60 ? 0 : RTC_MINUTE) | (now % 3600 ? 0 : RTC_HOUR) | (now % 86400 ? 0 : RTC_DAY);
+			happened |= now == m->rtcAlarm ? RTC_ALARM : 0;
+		}
+		m->rtcStatus |= happened & m->rtcEnabled;
+		rtcInterrupts(t3);
+	}
+}
+
+static uint32_t* plainUnit(struct T3* t3, uint32_t at) { return &t3->mx1.plain[at >> 12 & 63][at >> 2 & 63]; }
+
+// The time as days, hours and minutes, or seconds
+static uint32_t timePart(uint32_t seconds, uint32_t at) {
+	return at == 0x20 ? seconds / 86400 : at == 0 ? (seconds / 3600 % 24) << 8 | seconds / 60 % 60 : seconds % 60;
+}
+static uint32_t withPart(uint32_t seconds, uint32_t at, uint32_t value) {
+	uint32_t const day = at == 0x20 ? value & 0x1ff : seconds / 86400, minutes = at == 0 ? (value >> 8 & 31) * 60 + (value & 63) : seconds / 60 % 1440;
+	return day * 86400 + minutes * 60 + (at == 4 ? value & 63 : seconds % 60);
+}
+
+static uint32_t readUnit(struct T3* t3, uint32_t at) {
+	struct Mx1* const m = &t3->mx1;
+	uint32_t const offset = at & 0xfff;
+	switch (at >> 12) {
+	case 0x202:
+	case 0x203: {
+		struct Mx1Timer* const t = &m->timer[(at >> 12) - 0x202];
+		switch (offset) {
+		case 0x00:
+			return t->control;
+		case 0x04:
+			return t->prescale;
+		case 0x08:
+			return t->compare;
+		case 0x10:
+			return t->count;
+		case 0x14:
+			t->seen |= t->status;
+			return t->status;
+		default:
+			return 0;
+		}
+	}
+	case 0x204:
+		switch (offset) {
+		case 0x00:
+		case 0x04:
+		case 0x20:
+			return timePart(m->rtc, offset);
+		case 0x08:
+			return timePart(m->rtcAlarm, 0);
+		case 0x0c:
+			return timePart(m->rtcAlarm, 4);
+		case 0x24:
+			return timePart(m->rtcAlarm, 0x20);
+		case 0x14:
+			return m->rtcStatus;
+		case 0x18:
+			return m->rtcEnabled;
+		default:
+			return *plainUnit(t3, at);
+		}
+	case 0x206:
+	case 0x207:
+	case 0x20a:   // serial ports: nothing comes in, and all that went out has gone
+		switch (offset) {
+		case 0x94:
+			return 0x2000;
+		case 0x98:
+			return 0x4008;
+		case 0xd0:
+			return 0x60;
+		case 0x84:
+			return *plainUnit(t3, at) | 1;
+		default:
+			return offset < 0x40 ? 0 : *plainUnit(t3, at);
+		}
+	case 0x21b:
+		if (offset == 0x804) {
+			return 0x00d4c01d;
+		}
+		if (offset < 0x24) {
+			return m->clocks[offset >> 2];
+		}
+		return *plainUnit(t3, at);
+	case 0x21c: {
+		const struct Mx1Port* const p = &m->port[at >> 8 & 3];
+		switch (at & 0xff) {
+		case 0x00:
+			return p->direction;
+		case 0x1c:
+			return p->data;
+		case 0x24:
+			return portLevels(p);
+		case 0x28:
+		case 0x2c:
+			return p->sense[(at & 0xff) == 0x2c];
+		case 0x30:
+			return p->mask;
+		case 0x34:
+			return p->status;
+		default:
+			return p->other[at >> 2 & 31];
+		}
+	}
+	case 0x223: {
+		int const first = chosen(m);
+		uint64_t const normal = sources(m) & m->enabled & ~m->fast, fast = sources(m) & m->enabled & m->fast;
+		switch (offset) {
+		case 0x04:
+			return m->level;
+		case 0x10:
+			return (uint32_t) (m->enabled >> 32);
+		case 0x14:
+			return (uint32_t) m->enabled;
+		case 0x18:
+			return (uint32_t) (m->fast >> 32);
+		case 0x1c:
+			return (uint32_t) m->fast;
+		case 0x40:
+			return first < 0 ? 0xffffffff : (uint32_t) first << 16 | priority(m, first);
+		case 0x44:
+			for (int i = 63; i >= 0; --i) {
+				if (fast >> i & 1) {
+					return (uint32_t) i;
+				}
+			}
+			return 0xffffffff;
+		case 0x48:
+			return (uint32_t) (sources(m) >> 32);
+		case 0x4c:
+			return (uint32_t) sources(m);
+		case 0x50:
+			return (uint32_t) (m->force >> 32);
+		case 0x54:
+			return (uint32_t) m->force;
+		case 0x58:
+			return (uint32_t) (normal >> 32);
+		case 0x5c:
+			return (uint32_t) normal;
+		case 0x60:
+			return (uint32_t) (fast >> 32);
+		case 0x64:
+			return (uint32_t) fast;
+		default:
+			return offset >= 0x20 && offset < 0x40 ? m->priority[(offset - 0x20) >> 2] : m->interruptControl;
+		}
+	}
+	default:
+		return at >= 0x200000 && at < 0x226000 ? *plainUnit(t3, at) : 0;
+	}
+}
+
+static void half(uint64_t* whole, bool high, uint32_t value) {
+	*whole = high ? (*whole & 0xffffffff) | (uint64_t) value << 32 : (*whole & ~0xffffffffull) | value;
+}
+
+static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
+	struct Mx1* const m = &t3->mx1;
+	uint32_t const offset = at & 0xfff;
+	switch (at >> 12) {
+	case 0x202:
+	case 0x203: {
+		struct Mx1Timer* const t = &m->timer[(at >> 12) - 0x202];
+		switch (offset) {
+		case 0x00:
+			if (value & 0x8000) {
+				*t = (struct Mx1Timer) { .compare = UINT32_MAX, .control = value & 1 };
+			} else {
+				t->control = value & 0x1ff;
+				if (!(value & 1)) {
+					t->count = t->part = 0;
+				}
+			}
+			break;
+		case 0x04:
+			t->prescale = value & 0xff;
+			break;
+		case 0x08:
+			t->compare = value;
+			// In restart mode a new target starts the count anew
+			if (!(t->control & 0x100)) {
+				t->count = 0;
+			}
+			break;
+		case 0x14:
+			t->status &= value | ~t->seen;
+			t->seen = 0;
+			break;
+		}
+		timerRun(t3, (int) (at >> 12) - 0x202, 0);
+		return;
+	}
+	case 0x204:
+		switch (offset) {
+		case 0x00:
+		case 0x04:
+		case 0x20:
+			m->rtc = withPart(m->rtc, offset, value);
+			break;
+		case 0x08:
+			m->rtcAlarm = withPart(m->rtcAlarm, 0, value);
+			break;
+		case 0x0c:
+			m->rtcAlarm = withPart(m->rtcAlarm, 4, value);
+			break;
+		case 0x24:
+			m->rtcAlarm = withPart(m->rtcAlarm, 0x20, value);
+			break;
+		case 0x14:
+			m->rtcStatus &= ~value;
+			break;
+		case 0x18:
+			m->rtcEnabled = value & 0xffbf;
+			break;
+		default:
+			*plainUnit(t3, at) = value;
+		}
+		rtcInterrupts(t3);
+		return;
+	case 0x21b:
+		if (offset < 0x24) {
+			// The bits that start the loops anew clear themselves
+			m->clocks[offset >> 2] = offset ? value : value & ~0x600000u;
+		} else {
+			*plainUnit(t3, at) = value;
+		}
+		return;
+	case 0x21c: {
+		int const number = (int) (at >> 8 & 3);
+		struct Mx1Port* const p = &m->port[number];
+		uint32_t const before = portLevels(p);
+		switch (at & 0xff) {
+		case 0x00:
+			p->direction = value;
+			break;
+		case 0x1c:
+			p->data = value;
+			break;
+		case 0x24:
+			break;
+		case 0x28:
+		case 0x2c:
+			p->sense[(at & 0xff) == 0x2c] = value;
+			break;
+		case 0x30:
+			p->mask = value;
+			break;
+		case 0x34:
+			p->status &= ~value;
+			break;
+		default:
+			p->other[at >> 2 & 31] = value;
+		}
+		portMoved(t3, number, before);
+		return;
+	}
+	case 0x223:
+		switch (offset) {
+		case 0x00:
+			m->interruptControl = value;
+			break;
+		case 0x04:
+			m->level = value & 31;
+			break;
+		case 0x08:
+			m->enabled |= 1ull << (value & 63);
+			break;
+		case 0x0c:
+			m->enabled &= ~(1ull << (value & 63));
+			break;
+		case 0x10:
+		case 0x14:
+			half(&m->enabled, offset == 0x10, value);
+			break;
+		case 0x18:
+		case 0x1c:
+			half(&m->fast, offset == 0x18, value);
+			break;
+		case 0x50:
+		case 0x54:
+			half(&m->force, offset == 0x50, value);
+			break;
+		default:
+			if (offset >= 0x20 && offset < 0x40) {
+				m->priority[(offset - 0x20) >> 2] = value;
+			}
+		}
+		lines(t3);
+		return;
+	default:
+		if (at >= 0x200000 && at < 0x226000) {
+			*plainUnit(t3, at) = value;
+		}
+		return;
+	}
+}
+
+uint32_t mx1Read(struct T3* t3, uint32_t physical, int size) {
+	uint32_t const at = physical & ~3u;
+	uint32_t value = (at - W4200_AT < W4200_WINDOW ? w4200Read(t3, at - W4200_AT) : readUnit(t3, at)) >> (physical & 3) * 8;
+	value = size == 4 ? value : value & ((1u << size * 8) - 1);
+	say(t3, "read", physical, value);
+	return value;
+}
+
+void mx1Write(struct T3* t3, uint32_t physical, uint32_t value, int size) {
+	value = size == 4 ? value : value & ((1u << size * 8) - 1);
+	say(t3, "write", physical, value);
+	unsigned const shift = (physical & 3) * 8;
+	if (physical - W4200_AT < W4200_WINDOW) {
+		w4200Write(t3, (physical & ~3u) - W4200_AT, value << shift, (size == 4 ? 0xffffffffu : (1u << size * 8) - 1) << shift);
+		return;
+	}
+	writeUnit(t3, physical & ~3u, value << shift);
+}
+
+void mx1Reset(struct T3* t3) {
+	struct Mx1* const m = &t3->mx1;
+	memset(m, 0, sizeof(*m));
+	m->clocks[0] = 0x0f00ac03;
+	m->clocks[1] = 0x003f1437;
+	m->clocks[3] = 0x043f1437;
+	m->level = 31;
+	m->timer[0].compare = m->timer[1].compare = UINT32_MAX;
+	for (int i = 0; i < 4; ++i) {
+		m->port[i].in = 0xffffffff;
+	}
+	w4200Reset(t3);
+	t3->chip.intMask = LINE_NORMAL | LINE_FAST;
+	t3->chip.intFast = LINE_FAST;
+}
