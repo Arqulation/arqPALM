@@ -13,8 +13,7 @@
 // Blocks: from an address to the first instruction that leaves it, or that the interpreter always runs, and never past the
 // end of a 4K page, so each is in one page of memory. A backend (a64/backend.c) compiles them
 
-void t3_decodeArm(struct Inst*, uint32_t address, uint32_t opcode);
-void t3_decodeThumb(struct Inst*, uint32_t address, uint16_t opcode);
+void t3Decode(struct Inst*, uint32_t address, uint32_t opcode, bool thumb);
 bool t3_instEndsBlock(const struct Inst*);
 
 static FILE* perfMap;
@@ -367,14 +366,14 @@ static struct Block* compile(struct T3* t3, int core, uint32_t address, bool thu
 		if (thumb) {
 			uint16_t opcode;
 			memcpy(&opcode, host + (at & 0xfff), 2);
-			t3_decodeThumb(in, at, opcode);
+			t3Decode(in, at, opcode, true);
 			if (opcode == T3_NO_CODE) {
 				in->kind = I_UNDEFINED;
 			}
 		} else {
 			uint32_t opcode;
 			memcpy(&opcode, host + (at & 0xfff), 4);
-			t3_decodeArm(in, at, opcode);
+			t3Decode(in, at, opcode, false);
 		}
 		at += width;
 	} while ((!t3_instEndsBlock(&insts[count - 1]) || insts[count - 1].kind == I_MSR || insts[count - 1].kind == I_COPROC) && (at & 0xfff) && count < MAX_INSTS);

@@ -514,6 +514,19 @@ static struct Inst* decodedAt(struct T3* t3, uint32_t address);
 #include "arm-decode.inc"
 #include "arm-step.inc"
 
+// Thumb's LDMIA keeps the value it loads into its base register. The shared core writes the moved base over it unless
+// the base is the list's last register, as ARM's LDM does on the ARM9.
+void t3Decode(struct Inst* in, uint32_t address, uint32_t opcode, bool thumb) {
+	if (!thumb) {
+		t3_decodeArm(in, address, opcode);
+		return;
+	}
+	t3_decodeThumb(in, address, (uint16_t) opcode);
+	if (in->kind == I_BLOCK && in->load && (in->list & (1u << in->rn))) {
+		in->writeback = false;
+	}
+}
+
 static struct Inst* decodedAt(struct T3* t3, uint32_t address) { return &t3->decoded[(address >> 1) & (T3_DECODED - 1)]; }
 
 static void step(struct T3* t3, uint32_t* before) {
@@ -553,11 +566,7 @@ static void step(struct T3* t3, uint32_t* before) {
 	}
 	struct Inst* const in = decodedAt(t3, address);
 	if (in->address != address || in->opcode != opcode || in->thumb != thumb) {
-		if (thumb) {
-			t3_decodeThumb(in, address, (uint16_t) opcode);
-		} else {
-			t3_decodeArm(in, address, opcode);
-		}
+		t3Decode(in, address, opcode, thumb);
 	}
 	if (in->cond != COND_AL && !t3_passes(cpu->cpsr, in->cond)) {
 		return;
@@ -591,11 +600,7 @@ bool t3JitSystemStep(struct T3* t3, uint32_t address) {
 	uint32_t const opcode = codeAt(t3, address, width);
 	struct Inst* const in = decodedAt(t3, address);
 	if (in->address != address || in->opcode != opcode || in->thumb != thumb) {
-		if (thumb) {
-			t3_decodeThumb(in, address, (uint16_t) opcode);
-		} else {
-			t3_decodeArm(in, address, opcode);
-		}
+		t3Decode(in, address, opcode, thumb);
 	}
 	cpu->r[15] = address + 2 * (uint32_t) width;
 	cpu->irqMasked = cpu->cpsr & PSR_I;
