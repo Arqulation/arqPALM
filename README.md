@@ -1,26 +1,27 @@
 # arqPALM
 
 An emulator of Palm OS handhelds, for ARM and x86 handhelds and desktops: a libretro core and a standalone app.
-It runs twelve machines with their own system, puts a game in and starts it:
+It runs thirteen machines with their own system, puts a game in and starts it:
 
 - in colour: Palm m515, m505, m130 and IIIc;
-- in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000.
+- in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000;
+- with an ARM processor and Palm OS 5: Palm Tungsten T3. It is new here and still slow: it needs a fast device.
 
-The m515 runs the most. `docs/ROADMAP.md` has what is left.
+Of the older ones the m515 runs the most. `docs/ROADMAP.md` has what is left.
 
 ## Games
 
 A game is a `.prc`, or a `.zip` with it and its `.pdb` files. It goes into the running system through the system's own
 calls and starts by itself. When its data is in a second zip beside it, "Name (USA) (Data).zip" for "Name (USA)
-(LoRes).zip", that is found and put in too. Games made for Palm OS 5 say that they need it: these machines have Palm
-OS 1 to 4. An older system turns many games away: the III has 3.0 or 3.3, and quite a few ask for 3.5.
+(LoRes).zip", that is found and put in too. Games made for Palm OS 5 say that they need it: take the Tungsten T3 for
+those. The other machines have Palm OS 1 to 4. An older system turns many games away: the III has 3.0 or 3.3, and quite a few ask for 3.5.
 
 The m515, which the Machine option starts with, runs nearly everything. A game's edition for grey screens may refuse it or
 look wrong on it: take the colour edition, or a grey machine such as the Vx.
 
 A game collection sold on a memory card is an image of the whole card (`.bin` or `.img`, or in a `.zip`). It goes into
 the slot of the m515, m505 or m130, and the launcher shows its programs. The card is write-protected here:
-scores go into the Palm's own memory.
+scores go into the Palm's own memory. The Tungsten T3's slot isn't there yet.
 
 A Palm's memory is its disk, and a battery keeps it. Here it is a file in the save folder, named after the game and the
 machine (`Name.m515.ram`): scores, settings and registrations are in it, and the clock goes on while it is off. The
@@ -39,6 +40,9 @@ game's own file is never written to. Delete that file to start afresh.
 A mouse or a finger on the picture is the stylus too. While a game is in, the four program buttons are the game's
 alone: one it has no use for doesn't leave it, as it would on a real Palm. The strip's Home button does.
 
+The Tungsten T3 has a pad with a left and a right of its own, and L is the button in its middle. Its program buttons are
+Calendar, Contacts, Tasks and Note Pad, and Select is Voice Memo.
+
 ## System ROMs
 
 It needs the machine's system ROM in the system folder, or in a folder named `palm` in it. The file is known by its contents, so its name doesn't
@@ -48,6 +52,8 @@ memory saved with one ROM isn't used with another. A dump of the system without 
 
 When a machine has several, the options Palm OS Version and System Language pick one, such as the Palm V's Japanese
 system, which text in Japanese games needs. Each keeps a memory of its own.
+
+The Tungsten T3's is `palmos52-en-t3.rom`, the 16 MB of its whole flash. It has the one version.
 
 The other machines' ROMs are known by the names MAME has them under; when one is missing, the message names it. The
 IIIc's early 3.5 ROM isn't enough by itself: it lacks the boot program that a real one has before it.
@@ -64,6 +70,7 @@ This makes `arq_palm_libretro.so`. `-DARQ_PALM_APP=ON` builds the app too.
 ## Testing
 
 - `palmrun` runs the machine without a screen and prints checksums (`tests/palmrun.c` lists what it can do).
+- `t3run` does the same for the Tungsten T3.
 - `chiptest` and `cardtest` check the processor's own units and the memory card against their documents, with no ROM
   (`ctest` runs both).
 - `coretest` drives the libretro core and checks that save states replay exactly.

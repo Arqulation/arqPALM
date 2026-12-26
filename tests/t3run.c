@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static long logs;
 static uint64_t logFrom;
@@ -145,6 +146,9 @@ int main(int argc, char** argv) {
 	calledAt = getenv("CALLED") ? (uint32_t) strtoul(getenv("CALLED"), NULL, 16) : 0;
 	const char* input = getenv("INPUT");
 	int const frames = atoi(argv[2]);
+	// How long the frames took: all, and the longest second of them
+	uint64_t run = 0;
+	double all = 0, second = 0, longest = 0;
 	for (int i = 0; i < frames; ++i) {
 		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, the power button (o), the reset button (r), or a picture saved (+s)
 		// FLIP=1 mirrors the pen left to right, 2 top to bottom
@@ -178,9 +182,18 @@ int main(int argc, char** argv) {
 			t3->hook = called;
 			calledBack = false;
 		}
+		struct timespec from, to;
+		clock_gettime(CLOCK_MONOTONIC, &from);
+		uint64_t const before = t3->instructions;
 		t3Run(t3, T3_FRAME);
-		static int16_t before[4], pairs[T3_PAIRS * 2];
-		t3Sound(t3, before, pairs);
+		clock_gettime(CLOCK_MONOTONIC, &to);
+		double const took = (double) (to.tv_sec - from.tv_sec) * 1e3 + (double) (to.tv_nsec - from.tv_nsec) / 1e6;
+		all += took;
+		second = i % 60 ? second + took : took;
+		longest = second > longest ? second : longest;
+		run += t3->instructions - before;
+		static int16_t heard[4], pairs[T3_PAIRS * 2];
+		t3Sound(t3, heard, pairs);
 		if (sound) {
 			fwrite(pairs, sizeof(pairs), 1, sound);
 		}
@@ -195,6 +208,9 @@ int main(int argc, char** argv) {
 		t3->chip.intPending, t3->chip.intMask, t3->chip.lcd[0]);
 	for (int i = 0; i < 16; ++i) {
 		printf("r%d %08x%c", i, t3->cpu.r[i], i % 8 == 7 ? '\n' : ' ');
+	}
+	if (frames) {
+		printf("took %.2f ms a frame, %.2f in the longest second, %.1f million instructions a second of the T3's\n", all / frames, longest / (frames < 60 ? frames : 60), (double) run / 1e6 * 60 / frames);
 	}
 	if (sound) {
 		fclose(sound);

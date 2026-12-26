@@ -52,6 +52,13 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 
 ## 4. ARM machines with Palm OS 5
 
-After the older machines run their games well, not before. Two machines: the Tungsten T3 and the Zodiac, on the ARM
-cores arqGBA and arqNDS have. Until then the only thing asked of the first three stages is that a second processor can
-be added beside the 68000. Palm OS 6 is not planned.
+Two machines: the Tungsten T3 first, on Intel's PXA26x, then the Zodiac, which has Motorola's MX1. The processor is
+Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
+
+- [x] The Tungsten T3 to its launcher: memory management, interrupts, timers, DMA, the screen unit, the pen, the buttons
+- [x] Games put in and started by the same steps as on the older machines, a new one without its introduction
+- [x] Its memory kept, save states, sound, and the machine in the core
+- [ ] Its memory card slot, whose chip is a Winbond W86L488
+- [ ] Its speed measured on the handhelds, then a recompiler after arqGBA's
+- [ ] Save states quick enough for run-ahead, with 64 MB of memory
+- [ ] The Zodiac

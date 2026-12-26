@@ -6,6 +6,7 @@
 #include "options.h"
 #include "palm/keep.h"
 #include "palm/palm.h"
+#include "t3/t3.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@ static retro_input_state_t input_state_cb;
 static retro_log_printf_t logger;
 
 static struct Palm palm;
+static struct T3* t3;                // the machine when it is a Tungsten T3, and then palm is left alone
 static bool loaded;
 static struct PalmFiles files;       // the game's: a reset starts it again
 static struct PalmKeep keep;
@@ -35,8 +37,9 @@ static void writeKeep(void);
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_palm_model", "Machine", NULL,
 		"The m515, m505, m130 and IIIc have colour screens, the others grey ones. The newer the system, the more games run: the first Pilots "
-		"take few. Each needs its own system ROM, and keeps its own memory. Applies when a game is loaded.",
-		NULL, "system", { { "m515", "Palm m515" }, { "m505", "Palm m505" }, { "vx", "Palm Vx" }, { "v", "Palm V" }, { "m100", "Palm m100" },
+		"take few. The Tungsten T3 is for games made for Palm OS 5: it runs many of the older ones too, and needs a much faster device. "
+		"Each needs its own system ROM, and keeps its own memory. Applies when a game is loaded.",
+		NULL, "system", { { "m515", "Palm m515" }, { "t3", "Palm Tungsten T3" }, { "m505", "Palm m505" }, { "vx", "Palm Vx" }, { "v", "Palm V" }, { "m100", "Palm m100" },
 			{ "m130", "Palm m130" }, { "iiic", "Palm IIIc" }, { "visor", "Handspring Visor" }, { "iii", "Palm III" },
 			{ "professional", "PalmPilot Professional" }, { "personal", "PalmPilot Personal" }, { "pilot", "Pilot 1000 and 5000" }, { NULL, NULL } }, "m515" },
 	{ "arq_palm_os", "Palm OS Version", NULL,
@@ -51,10 +54,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 			{ "ja", "Japanese" }, { "zh", "Chinese" }, { NULL, NULL } }, "auto" },
 	{ "arq_palm_strip", "Handwriting Area", NULL,
 		"The printed strip under the screen, with the writing area and its four buttons. Off gives the picture's "
-		"room to the screen.",
+		"room to the screen. The Tungsten T3 has none: that part of its screen is the system's.",
 		NULL, "video", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_palm_sideways", "Left and Right", NULL,
-		"A Palm has no buttons for left and right: games use two of the four round its Up and Down. Most take the first two.",
+		"A Palm has no buttons for left and right: games use two of the four round its Up and Down. Most take the first two. "
+		"The Tungsten T3 has them, and always uses those.",
 		NULL, "input", { { "first", "Date Book, Address Book" }, { "outer", "Date Book, Memo Pad" }, { "disabled", "Off" }, { NULL, NULL } }, "first" },
 	{ "arq_palm_stick_speed", "Stylus Speed", NULL,
 		"How fast the left stick moves the stylus. R puts it down on the screen.",
@@ -74,7 +78,8 @@ static bool strip = true;
 static int stylusSpeed = 100;
 static uint8_t leftButton, rightButton;
 
-static unsigned pictureHeight(void) { return strip ? PALM_HEIGHT + PALM_SILK : PALM_HEIGHT; }
+static int pictureWidth(void) { return t3 ? T3_WIDTH : PALM_WIDTH; }
+static int pictureHeight(void) { return t3 ? T3_HEIGHT : strip ? PALM_HEIGHT + PALM_SILK : PALM_HEIGHT; }
 
 static void readOptions(void) {
 	optionsRefresh(environ_cb);
@@ -100,21 +105,43 @@ static const struct {
 };
 enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 
+// The Tungsten T3's, whose Up and Down are part of a pad with a button in the middle
+static const struct {
+	unsigned id;
+	enum T3Button button;
+	const char* name;
+} t3Pad[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, T3_BUTTON_UP, "Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, T3_BUTTON_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, T3_BUTTON_LEFT, "Left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, T3_BUTTON_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, T3_BUTTON_SELECT, "Centre" }, { RETRO_DEVICE_ID_JOYPAD_Y, T3_BUTTON_1, "Calendar" },
+	{ RETRO_DEVICE_ID_JOYPAD_X, T3_BUTTON_2, "Contacts" }, { RETRO_DEVICE_ID_JOYPAD_B, T3_BUTTON_3, "Tasks" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, T3_BUTTON_4, "Note Pad" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, T3_BUTTON_MEMO, "Voice Memo" },
+};
+enum { T3_PAD = sizeof(t3Pad) / sizeof(*t3Pad) };
+
 // The stylus as the stick and the mouse move it, in 1/256 dots: in the save states, so a frame run again goes the same way
 static struct Stylus {
 	int32_t x, y;
 	int32_t shown;   // frames left to draw where it is
-} stylus = { PALM_WIDTH * 128, PALM_HEIGHT * 128, 0 };
+} stylus;
+static int16_t t3Heard[4];   // the last of what it played, in the states as well
 enum { SHOWN_FRAMES = 180 };
 
 static void giveDescriptors(void) {
-	static struct retro_input_descriptor d[BUTTONS + 6];
+	static struct retro_input_descriptor d[BUTTONS + T3_PAD + 6];
 	unsigned n = 0;
-	for (int i = 0; i < BUTTONS; i++) {
+	for (int i = 0; t3 && i < T3_PAD; i++) {
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, t3Pad[i].id, t3Pad[i].name };
+	}
+	for (int i = 0; !t3 && i < BUTTONS; i++) {
 		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
 	}
-	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" };
-	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" };
+	if (t3) {
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Power" };
+	} else {
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" };
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" };
+	}
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "Stylus Down" };
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stylus X" };
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stylus Y" };
@@ -126,19 +153,13 @@ static void giveDescriptors(void) {
 static int stickMove(unsigned axis) {
 	int const v = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, axis) / 328;   // to 100
 	int const past = v > 15 ? v - 15 : v < -15 ? v + 15 : 0;
-	return past * abs(past) * 768 / (85 * 85) * stylusSpeed / 100;
+	return past * abs(past) * 768 / (85 * 85) * stylusSpeed / 100 * (pictureWidth() / PALM_WIDTH);
 }
 
 static int32_t within(int32_t v, int32_t end) { return v < 0 ? 0 : v >= end ? end - 1 : v; }
 
-static void readInput(void) {
-	palm.input.buttons = 0;
-	for (int i = 0; i < BUTTONS; i++) {
-		palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
-	}
-	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT) ? leftButton : 0;
-	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? rightButton : 0;
-	int const width = PALM_WIDTH, height = (int) pictureHeight();
+static void readStylus(void) {
+	int const width = pictureWidth(), height = pictureHeight();
 	// A finger or a pen on the picture itself
 	if (input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
 		int const x = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x8000;
@@ -164,20 +185,50 @@ static void readInput(void) {
 	}
 }
 
+static void readInput(void) {
+	readStylus();
+	if (t3) {
+		uint32_t held = 0;
+		for (int i = 0; i < T3_PAD; i++) {
+			held |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, t3Pad[i].id) ? 1u << t3Pad[i].button : 0;
+		}
+		t3Buttons(t3, held);
+		t3PowerButton(t3, input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START));
+		t3Pen(t3, palm.input.pen, palm.input.penX, palm.input.penY);
+		return;
+	}
+	palm.input.buttons = 0;
+	for (int i = 0; i < BUTTONS; i++) {
+		palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
+	}
+	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT) ? leftButton : 0;
+	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? rightButton : 0;
+}
+
 // Where the stylus is, for a player moving it with a stick: a cross with the picture's colours turned round
 static const uint32_t* withStylus(void) {
-	static uint32_t shown[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];
-	if (!stylus.shown) {
-		return palm.picture;
-	}
-	memcpy(shown, palm.picture, sizeof(shown));
-	int const x = stylus.x >> 8, y = stylus.y >> 8;
-	for (int i = -4; i <= 4; i++) {
-		if (i && x + i >= 0 && x + i < PALM_WIDTH) {
-			shown[y * PALM_WIDTH + x + i] ^= 0xffffff;
+	static uint32_t shown[T3_WIDTH * T3_HEIGHT];
+	int const width = pictureWidth(), height = t3 ? T3_HEIGHT : PALM_HEIGHT + PALM_SILK;
+	if (t3) {
+		t3Draw(t3);
+		for (int i = 0; i < T3_WIDTH * T3_HEIGHT; i++) {
+			uint32_t const c = t3->picture[i], red = c >> 11, green = c >> 5 & 63, blue = c & 31;
+			shown[i] = (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
 		}
-		if (i && y + i >= 0 && y + i < PALM_HEIGHT + PALM_SILK) {
-			shown[(y + i) * PALM_WIDTH + x] ^= 0xffffff;
+	}
+	if (!stylus.shown) {
+		return t3 ? shown : palm.picture;
+	}
+	if (!t3) {
+		memcpy(shown, palm.picture, sizeof(palm.picture));
+	}
+	int const x = stylus.x >> 8, y = stylus.y >> 8, arm = 4 * width / PALM_WIDTH;
+	for (int i = -arm; i <= arm; i++) {
+		if (i && x + i >= 0 && x + i < width) {
+			shown[y * width + x + i] ^= 0xffffff;
+		}
+		if (i && y + i >= 0 && y + i < height) {
+			shown[(y + i) * width + x] ^= 0xffffff;
 		}
 	}
 	return shown;
@@ -216,12 +267,13 @@ void retro_get_system_info(struct retro_system_info* info) {
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
-	info->geometry.base_width = info->geometry.max_width = PALM_WIDTH;
-	info->geometry.base_height = pictureHeight();
-	info->geometry.max_height = PALM_HEIGHT + PALM_SILK;
-	info->geometry.aspect_ratio = (float) PALM_WIDTH / (float) pictureHeight();
-	info->timing.fps = (double) PALM_CRYSTAL / PALM_FRAME_TICKS;
-	info->timing.sample_rate = PALM_CRYSTAL;
+	info->geometry.base_width = (unsigned) pictureWidth();
+	info->geometry.base_height = (unsigned) pictureHeight();
+	info->geometry.max_width = t3 ? T3_WIDTH : PALM_WIDTH;
+	info->geometry.max_height = t3 ? T3_HEIGHT : PALM_HEIGHT + PALM_SILK;
+	info->geometry.aspect_ratio = (float) pictureWidth() / (float) pictureHeight();
+	info->timing.fps = t3 ? 60 : (double) PALM_CRYSTAL / PALM_FRAME_TICKS;
+	info->timing.sample_rate = t3 ? T3_RATE : PALM_CRYSTAL;
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
@@ -232,26 +284,46 @@ void retro_run(void) {
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		bool const before = strip;
 		readOptions();
-		if (strip != before) {
+		if (strip != before && !t3) {
 			struct retro_system_av_info info;
 			retro_get_system_av_info(&info);
 			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &info.geometry);
 		}
 	}
 	readInput();
+	if (t3) {
+		static int16_t pairs[T3_PAIRS * 2];
+		t3Run(t3, T3_FRAME);
+		t3Sound(t3, t3Heard, pairs);
+		if (keepPath[0]) {
+			struct PalmKept const kept = t3Kept(t3);
+			if (palmKeepStep(&keep, &kept)) {
+				writeKeep();
+			}
+		}
+		audio_batch_cb(pairs, T3_PAIRS);
+		video_cb(withStylus(), T3_WIDTH, T3_HEIGHT, T3_WIDTH * sizeof(uint32_t));
+		return;
+	}
 	palmRunFrame(&palm);
 	if (palm.wantsGrey && !greyTold) {
 		greyTold = true;
 		arqLoadError(environ_cb, logger, "arqPALM", "this program draws on a grey Palm's screen: if its picture is missing here, choose the Palm Vx under Machine");
 	}
-	if (keepPath[0] && palmKeepStep(&keep, &palm)) {
-		writeKeep();
+	if (keepPath[0]) {
+		struct PalmKept const kept = palmKept(&palm);
+		if (palmKeepStep(&keep, &kept)) {
+			writeKeep();
+		}
 	}
 	audio_batch_cb(palm.samples, PALM_FRAME_TICKS);
-	video_cb(withStylus(), PALM_WIDTH, pictureHeight(), PALM_WIDTH * sizeof(uint32_t));
+	video_cb(withStylus(), PALM_WIDTH, (unsigned) pictureHeight(), PALM_WIDTH * sizeof(uint32_t));
 }
 
 // --- The system ROM, by its contents whatever the file is called
+
+#define MODEL_T3 PALM_MODELS   // where one of palmModels is asked for
+static const char* const t3RomFile = "palmos52-en-t3.rom";
 
 // Whether a ROM is one the options ask for
 static bool asked(const struct PalmRom* rom) {
@@ -260,7 +332,25 @@ static bool asked(const struct PalmRom* rom) {
 	return (!os || !strcmp(os, "auto") || atoi(os) == rom->os) && (!language || !strcmp(language, "auto") || !strcmp(language, rom->language));
 }
 
+static bool useT3Rom(const char* path) {
+	struct stat about;
+	if (stat(path, &about) || !S_ISREG(about.st_mode) || about.st_size != T3_ROM_SIZE) {
+		return false;
+	}
+	size_t size = 0;
+	uint8_t* const data = arqReadFile(path, &size);
+	t3 = data && t3RomKnown(data, size) ? t3Create(data, size) : NULL;
+	free(data);
+	if (t3 && logger) {
+		logger(RETRO_LOG_INFO, "arqPALM: system ROM %s\n", path);
+	}
+	return t3;
+}
+
 static bool useRom(const char* path, enum PalmModelId wanted, bool any) {
+	if (wanted == MODEL_T3) {
+		return useT3Rom(path);
+	}
 	struct stat about;
 	if (stat(path, &about) || !S_ISREG(about.st_mode) || about.st_size > PALM_ROM_SIZE || about.st_size < 0x8000) {
 		return false;
@@ -286,6 +376,12 @@ static bool findRom(enum PalmModelId wanted, bool any) {
 	}
 	static const char* const within[] = { "", "/palm" };
 	char path[4096];
+	for (int w = 0; w < 2 && wanted == MODEL_T3; w++) {
+		int const length = snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], t3RomFile);
+		if (length < (int) sizeof(path) && useRom(path, wanted, any)) {
+			return true;
+		}
+	}
 	for (int i = 0; i < PALM_ROMS; i++) {
 		for (int w = 0; w < 2 && palmRoms[i].model == wanted && (any || asked(&palmRoms[i])); w++) {
 			int const length = snprintf(path, sizeof(path), "%s%s/%s", folder, within[w], palmRoms[i].file);
@@ -310,6 +406,9 @@ static bool findRom(enum PalmModelId wanted, bool any) {
 }
 
 static const char* usualRom(enum PalmModelId model) {
+	if (model == MODEL_T3) {
+		return t3RomFile;
+	}
 	int i = 0;
 	while (i < PALM_ROMS - 1 && palmRoms[i].model != model) {
 		i++;
@@ -398,17 +497,18 @@ static void setKeepPath(const char* game) {
 	int const length = dot && dot != name ? (int) (dot - name) : (int) strlen(name);
 	// (Another ROM of the same model keeps its own: "m515-1")
 	char version[8] = "";
-	if (palm.version) {
+	if (!t3 && palm.version) {
 		snprintf(version, sizeof(version), "-%d", palm.version);
 	}
-	if (snprintf(keepPath, sizeof(keepPath), "%s/%.*s.%s%s.ram", folder, length, name, palmModels[palm.model].key, version) >= (int) sizeof(keepPath) - 8) {
+	if (snprintf(keepPath, sizeof(keepPath), "%s/%.*s.%s%s.ram", folder, length, name, t3 ? "t3" : palmModels[palm.model].key, version) >= (int) sizeof(keepPath) - 8) {
 		keepPath[0] = 0;
 	}
 }
 
 static void writeKeep(void) {
 	size_t size = 0;
-	uint8_t* const data = keepPath[0] ? palmKeepFile(&keep, &palm, (uint64_t) time(NULL), &size) : NULL;
+	struct PalmKept const kept = t3 ? t3Kept(t3) : palmKept(&palm);
+	uint8_t* const data = keepPath[0] ? palmKeepFile(&keep, &kept, (uint64_t) time(NULL), &size) : NULL;
 	if (!data) {
 		return;
 	}
@@ -440,17 +540,30 @@ static bool readKeep(void) {
 	if (!data) {
 		return false;
 	}
-	bool good = palmKeepRead(&palm, data, size, (uint64_t) time(NULL));
+	uint64_t const now = (uint64_t) time(NULL);
+	bool good = t3 ? t3KeepRead(t3, data, size, now) : palmKeepRead(&palm, data, size, now);
 	free(data);
-	good = good && (!someGame() || palmStart(&palm, &files) >= 0);
+	// (A T3 goes to its launcher when there is none)
+	good = good && (t3 ? t3Start(t3, &files) >= 0 : !someGame() || palmStart(&palm, &files) >= 0);
 	if (!good) {
 		char other[sizeof(keepPath) + 8];
 		snprintf(other, sizeof(other), "%s.bad", keepPath);
 		rename(keepPath, other);
 		arqLoadError(environ_cb, logger, "arqPALM", "the Palm didn't start from its saved memory, which is kept as .ram.bad: it starts anew");
-		palmPower(&palm);
+		if (t3) {
+			memset(t3->ram, 0, T3_RAM_SIZE);
+			t3Reset(t3);
+		} else {
+			palmPower(&palm);
+		}
 	}
 	return good;
+}
+
+static void giveUp(void) {
+	palmFilesFree(&files);
+	t3Destroy(t3);
+	t3 = NULL;
 }
 
 bool retro_load_game(const struct retro_game_info* game) {
@@ -465,15 +578,20 @@ bool retro_load_game(const struct retro_game_info* game) {
 			wanted = (enum PalmModelId) i;
 		}
 	}
+	if (optionIs(environ_cb, "arq_palm_model", "t3")) {
+		wanted = MODEL_T3;
+	}
+	const char* const name = wanted == MODEL_T3 ? "Palm Tungsten T3" : palmModels[wanted].name;
 	bool const asIs = findRom(wanted, false);
 	if (!asIs && findRom(wanted, true)) {
-		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM of that version and language isn't in the system folder: another one starts",
-			palmModels[wanted].name);
+		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM of that version and language isn't in the system folder: another one starts", name);
 	} else if (!asIs) {
-		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM (%s) isn't in the system folder", palmModels[wanted].name, usualRom(wanted));
+		arqLoadError(environ_cb, logger, "arqPALM", "the %s's system ROM (%s) isn't in the system folder", name, usualRom(wanted));
 		return false;
 	}
-	palmPower(&palm);
+	if (!t3) {
+		palmPower(&palm);
+	}
 	greyTold = palm.wantsGrey = false;
 	setKeepPath(game && game->path ? game->path : "arqPALM");
 	if (game && game->data) {
@@ -481,33 +599,39 @@ bool retro_load_game(const struct retro_game_info* game) {
 		if (palmFilesRead(&files, game->data, game->size)) {
 			addData(&files, game->path);
 		}
-		if (files.card && !palmHasSlot(&palm)) {
+		if (files.card && (t3 || !palmHasSlot(&palm))) {
 			arqLoadError(environ_cb, logger, "arqPALM", "it is a memory card, which goes into an m515, m505 or m130");
-			palmFilesFree(&files);
+			giveUp();
 			return false;
 		}
 		if (!files.card && (files.program < 0 || !files.count)) {
 			arqLoadError(environ_cb, logger, "arqPALM", files.count ? "there is no program in it, only data for one" : "it isn't a Palm program");
-			palmFilesFree(&files);
+			giveUp();
 			return false;
 		}
 	}
+	if (!files.count) {
+		files.program = -1;
+	}
 	bool const resumed = readKeep();
-	if (someGame() && !resumed) {
+	if ((t3 || someGame()) && !resumed) {
 		palm.time = timeNow();
-		int const refused = palmInstall(&palm, &files);
+		int const refused = t3 ? t3Install(t3, &files, palm.time) : palmInstall(&palm, &files);
 		if (refused) {
 			arqLoadError(environ_cb, logger, "arqPALM", refused < 0 ? "the system didn't start" : "the system hadn't room for all of it");
 		}
 		if (refused < 0) {
-			palmFilesFree(&files);
+			giveUp();
 			return false;
 		}
 	}
-	palm.card = files.card;
-	palm.cardSize = files.cardSize;
-	palmInsert(&palm, true);
-	stylus = (struct Stylus) { PALM_WIDTH * 128, PALM_HEIGHT * 128, 0 };
+	if (!t3) {
+		palm.card = files.card;
+		palm.cardSize = files.cardSize;
+		palmInsert(&palm, true);
+	}
+	memset(t3Heard, 0, sizeof(t3Heard));
+	stylus = (struct Stylus) { pictureWidth() * 128, pictureWidth() * 128, 0 };
 	loaded = true;
 	giveDescriptors();
 	return true;
@@ -521,19 +645,29 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 void retro_unload_game(void) {
 	if (loaded) {
 		if (keepPath[0]) {
-			palmLeave(&palm);
-			if (palmKeepAll(&keep, &palm)) {
+			if (t3) {
+				t3Leave(t3);
+			} else {
+				palmLeave(&palm);
+			}
+			struct PalmKept const kept = t3 ? t3Kept(t3) : palmKept(&palm);
+			if (palmKeepAll(&keep, &kept)) {
 				writeKeep();
 			}
 		}
 		palmKeepFree(&keep);
-		palmFilesFree(&files);
 		palm.card = NULL;
+		giveUp();
 	}
 	loaded = false;
 }
 
 void retro_reset(void) {
+	if (t3) {
+		t3Button(t3);
+		t3Start(t3, &files);
+		return;
+	}
 	palmInsert(&palm, false);   // (a card is put in again once the system runs, as it takes notice of that)
 	palmReset(&palm);
 	if (someGame()) {
@@ -542,7 +676,8 @@ void retro_reset(void) {
 	palmInsert(&palm, true);
 }
 
-size_t retro_serialize_size(void) { return loaded ? palmStateSize(&palm) + sizeof(stylus) : 0; }
+static size_t machineStateSize(void) { return t3 ? t3StateSize() + sizeof(t3Heard) : palmStateSize(&palm); }
+size_t retro_serialize_size(void) { return loaded ? machineStateSize() + sizeof(stylus) : 0; }
 
 bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < retro_serialize_size()) {
@@ -550,22 +685,28 @@ bool retro_serialize(void* data, size_t size) {
 	}
 	// Run-ahead's states (and preemptive frames') are only for this core as it runs, and made every frame
 	enum retro_savestate_context context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-	if (environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE) {
+	if (t3) {
+		t3SaveState(t3, data);
+		memcpy((uint8_t*) data + t3StateSize(), t3Heard, sizeof(t3Heard));
+	} else if (environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE) {
 		palmSaveQuick(&palm, data);
 	} else {
 		palmSaveState(&palm, data);
 	}
-	memcpy((uint8_t*) data + palmStateSize(&palm), &stylus, sizeof(stylus));
+	memcpy((uint8_t*) data + machineStateSize(), &stylus, sizeof(stylus));
 	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
-	if (!loaded || size < retro_serialize_size() || !palmLoadState(&palm, data, palmStateSize(&palm))) {
+	if (!loaded || size < retro_serialize_size() || !(t3 ? t3LoadState(t3, data, t3StateSize()) : palmLoadState(&palm, data, palmStateSize(&palm)))) {
 		return false;
 	}
-	memcpy(&stylus, (const uint8_t*) data + palmStateSize(&palm), sizeof(stylus));
-	stylus.x = within(stylus.x, PALM_WIDTH * 256);
-	stylus.y = within(stylus.y, (PALM_HEIGHT + PALM_SILK) * 256);
+	if (t3) {
+		memcpy(t3Heard, (const uint8_t*) data + t3StateSize(), sizeof(t3Heard));
+	}
+	memcpy(&stylus, (const uint8_t*) data + machineStateSize(), sizeof(stylus));
+	stylus.x = within(stylus.x, pictureWidth() * 256);
+	stylus.y = within(stylus.y, (t3 ? T3_HEIGHT : PALM_HEIGHT + PALM_SILK) * 256);
 	stylus.shown = within(stylus.shown, SHOWN_FRAMES + 1);
 	return true;
 }
@@ -575,5 +716,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 	(void) index, (void) enabled, (void) code;
 }
 
-void* retro_get_memory_data(unsigned id) { return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? palm.ram : NULL; }
-size_t retro_get_memory_size(unsigned id) { return loaded && id == RETRO_MEMORY_SYSTEM_RAM ? palmModels[palm.model].ramSize : 0; }
+void* retro_get_memory_data(unsigned id) { return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : t3 ? t3->ram : palm.ram; }
+size_t retro_get_memory_size(unsigned id) {
+	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : t3 ? (size_t) T3_RAM_SIZE : palmModels[palm.model].ramSize;
+}
