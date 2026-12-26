@@ -16,7 +16,8 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
   - [x] The real-time clock, its alarms and its stopwatch
   - [x] Both SPIs, both UARTs with nothing plugged in
   - [x] PWM sound
-- [ ] The m515's colour screen chip and its backlight
+- [x] The m515's colour screen chip. Its backlight (off, half and full, by a pin of that chip and one of port K) can be set and
+      read by programs but isn't drawn: a picture as dark as the screen without it would help nobody
 - [x] The digitiser, with the screen's own calibration
 - [x] The buttons
 - [x] The printed strip under the screen: writing area and four buttons, drawn by us, with an option to hide it

@@ -27,6 +27,7 @@ static struct PalmFiles files;       // the game's: a reset starts it again
 static struct PalmKeep keep;
 static char keepPath[4096];          // where its memory is kept; empty: nowhere
 static bool keepFailed;
+static bool greyTold;
 static void writeKeep(void);
 
 // --- The options
@@ -239,6 +240,10 @@ void retro_run(void) {
 	}
 	readInput();
 	palmRunFrame(&palm);
+	if (palm.wantsGrey && !greyTold) {
+		greyTold = true;
+		arqLoadError(environ_cb, logger, "arqPALM", "this program draws on a grey Palm's screen: if its picture is missing here, choose the Palm Vx under Machine");
+	}
 	if (keepPath[0] && palmKeepStep(&keep, &palm)) {
 		writeKeep();
 	}
@@ -469,6 +474,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	palmPower(&palm);
+	greyTold = palm.wantsGrey = false;
 	setKeepPath(game && game->path ? game->path : "arqPALM");
 	if (game && game->data) {
 		// (The program may be in the second file, and only some of its data in the game's own)

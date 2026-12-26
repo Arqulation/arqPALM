@@ -106,6 +106,7 @@ enum { PALM_TOUCH = 12, PALM_PLACES = 8 };   // pages of 4 KB
 
 struct Palm {
 	enum PalmModelId model;
+	bool wantsGrey;     // a program set up the chip's own screen controller, which a colour machine's screen isn't on
 	bool plain;         // (its ROM's)
 	uint8_t version;     // its ROM, as palmRoms has it
 	struct PalmInput input;

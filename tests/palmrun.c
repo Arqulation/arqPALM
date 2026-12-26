@@ -311,6 +311,9 @@ int main(int argc, char** argv) {
 			palmRead(&palm, 0xfffffc00, true, true));
 		showCalls();
 	}
+	if (palm.wantsGrey) {
+		printf("it draws on a grey machine's screen\n");
+	}
 	uint32_t const ramSize = palmModels[palm.model].ramSize;
 	if (getenv("DUMP") && (f = fopen(getenv("DUMP"), "wb"))) {
 		fwrite(palm.ram, 1, ramSize, f);
