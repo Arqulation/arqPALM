@@ -261,6 +261,76 @@ static uint8_t busTake(struct T3* t3) {
 	return value;
 }
 
+// The pen's converter fills 12 places in turn, four at a time: what nothing measures as, across, down, and an input that is not
+// used. Its samples have 9 bits, above 7 more
+enum { PEN_SAMPLING = 0x02, PEN_REFERENCE = 0x04000000, PEN_WANTED = 0x10, PEN_TOUCHED = 0x40, PEN_LIFTED = 0x400, PEN_LIFT_WANTED = 0x400 };
+enum { PEN_SOURCE = 46, PEN_LIFT_SOURCE = 5, PEN_ZERO = 32 << 7 };
+
+static void penLines(struct T3* t3) {
+	struct Mx1* const m = &t3->mx1;
+	source(t3, PEN_SOURCE, m->pen.down && (m->pen.enabled & PEN_WANTED));
+	source(t3, PEN_LIFT_SOURCE, (m->pen.status & PEN_LIFTED) && (m->pen.enabled & PEN_LIFT_WANTED));
+}
+
+void mx1Pen(struct T3* t3, bool down, int x, int y) {
+	struct Mx1* const m = &t3->mx1;
+	if (down) {
+		m->pen.x = (uint16_t) (40 + x * 430 / T3_HEIGHT);
+		m->pen.y = (uint16_t) (40 + y * 430 / T3_WIDTH);
+	} else if (m->pen.down && (m->pen.control & PEN_SAMPLING)) {
+		m->pen.status |= PEN_LIFTED;
+	}
+	m->pen.down = down;
+	penLines(t3);
+}
+
+static uint32_t penSample(struct Mx1* m) {
+	unsigned const place = m->pen.read++;
+	if (m->pen.control & PEN_REFERENCE) {
+		return place % 3 ? PEN_ZERO + (400 << 7) : PEN_ZERO;
+	}
+	return PEN_ZERO + (place % 4 == 1 ? (uint32_t) m->pen.x << 7 : place % 4 == 2 ? (uint32_t) m->pen.y << 7 : 0);
+}
+
+static uint32_t readPen(struct T3* t3, uint32_t at) {
+	struct Mx1* const m = &t3->mx1;
+	switch (at & 0xff) {
+	case 0x00:
+		return penSample(m);
+	case 0x10:
+		return m->pen.control;
+	case 0x18:
+		return m->pen.enabled;
+	case 0x1c:
+		return m->pen.status | (m->pen.down ? PEN_TOUCHED : 0) | (m->pen.control & PEN_SAMPLING ? 3 : 0);
+	case 0x34:   // the first four are the newest
+		return m->pen.control & PEN_SAMPLING ? 4 : 0;
+	default:
+		return *plainUnit(t3, at);
+	}
+}
+
+static void writePen(struct T3* t3, uint32_t at, uint32_t value) {
+	struct Mx1* const m = &t3->mx1;
+	switch (at & 0xff) {
+	case 0x10:
+		if (!(m->pen.control & PEN_SAMPLING)) {
+			m->pen.read = 0;
+		}
+		m->pen.control = value & ~0x00800000u;
+		break;
+	case 0x18:
+		m->pen.enabled = value;
+		break;
+	case 0x1c:
+		m->pen.status &= ~value;
+		break;
+	default:
+		*plainUnit(t3, at) = value;
+	}
+	penLines(t3);
+}
+
 static uint32_t readUnit(struct T3* t3, uint32_t at) {
 	struct Mx1* const m = &t3->mx1;
 	uint32_t const offset = at & 0xfff;
@@ -318,6 +388,8 @@ static uint32_t readUnit(struct T3* t3, uint32_t at) {
 		default:
 			return offset < 0x40 ? 0 : *plainUnit(t3, at);
 		}
+	case 0x215:
+		return readPen(t3, at);
 	case 0x217:
 		return offset == 0x08 ? t3->mx1.bus.control : offset == 0x0c ? t3->mx1.bus.status : offset == 0x10 ? busTake(t3) : *plainUnit(t3, at);
 	case 0x21b:
@@ -463,6 +535,9 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 		}
 		rtcInterrupts(t3);
 		return;
+	case 0x215:
+		writePen(t3, at, value);
+		break;
 	case 0x217:
 		if (offset == 0x08) {
 			busControl(t3, value);

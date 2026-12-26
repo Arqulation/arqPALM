@@ -122,6 +122,12 @@ struct Mx1 {
 	struct Mx1Port port[4];
 	uint32_t rtc, rtcAlarm, rtcStatus, rtcEnabled, samples, samplePart;
 	uint32_t clocks[9];
+	// The pen: where it is, and how many of its samples have been read
+	struct {
+		uint32_t control, enabled, status;
+		uint16_t x, y;
+		uint8_t down, read;
+	} pen;
 	// The two-wire bus and the small memory on it, which holds what each Zodiac was given in the factory
 	struct {
 		uint32_t control, status;
@@ -136,6 +142,9 @@ enum { W4200_AT = 0x16000000, W4200_WINDOW = 0x1000000, W4200_MEMORY_AT = 40 << 
 struct W4200 {
 	uint32_t settings[64];
 	uint32_t registers[4096];
+	uint32_t samples[2];   // of its converter, the last to be read first
+	uint16_t stickX, stickY;
+	uint8_t sampleCount;
 	uint32_t card[128];   // its memory card part, which has no card yet
 	uint32_t beam;   // how far into its picture
 };
@@ -293,6 +302,7 @@ uint8_t* w4200Memory(struct T3*, uint32_t at);
 uint32_t w4200Read(struct T3*, uint32_t at);
 void w4200Write(struct T3*, uint32_t at, uint32_t value, uint32_t mask);
 // mx1.c
+void mx1Pen(struct T3* t3, bool down, int x, int y);
 void mx1NewMemory(struct T3* t3);
 void mx1Reset(struct T3*);
 uint8_t* mx1Memory(struct T3*, uint32_t physical, bool write);

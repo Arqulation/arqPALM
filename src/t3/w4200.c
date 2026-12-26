@@ -11,7 +11,7 @@
 
 // (The driver also sets where its two memories are, always to this)
 enum { REGISTERS = 0x10000, REGISTERS_SIZE = 0x4000, INNER = 0x100000, INNER_SIZE = 384 << 10, OUTER = 0x800000, RING_WINDOW = 0x80000, CARD = 0x202000 };
-enum { RING_SIZE = 64 << 10 };   // the end of the inner memory
+enum { RING_SIZE = 64 << 10, BATTERY = 890 };   // the end of the inner memory
 
 uint8_t* w4200Memory(struct T3* t3, uint32_t at) {
 	uint8_t* const memory = t3->ram + W4200_MEMORY_AT;
@@ -25,6 +25,8 @@ enum {
 	CHIP = 0x000, MEMORY_STATUS = 0x1b8,
 	// The ring of commands: 8 bytes times two to the power of its low bits, and how far each side is, in words
 	RING_CONTROL = 0x210, RING_AT = 0x214, RING_READ = 0x21c, RING_WRITTEN = 0x220,
+	DRAW_CONTROL = 0x106c, DRAW_MASK = 0x123c, SOURCE_AT = 0x11ac, SOURCE_PITCH = 0x11b0,
+	CONVERTER_INPUT = 0xd08, CONVERTER_START = 0xd0c, CONVERTER_COUNT = 0xd10, CONVERTER_SAMPLES = 0xd14,
 	TARGET_AT = 0x1004, TARGET_PITCH = 0x1008, BRUSH_COLOUR = 0x107c, CLIP_FIRST = 0x11bc, CLIP_END = 0x11c0,
 	SCREEN_CONTROL = 0x414, SCREEN_SIZE = 0x420, SCREEN_TOP = 0x428, SCREEN_STATUS = 0x54c, IN_BLANK = 0x400, SCREEN_AT = 0x418, SCREEN_PITCH = 0x41c, SCREEN_LOCK = 0x4d8,
 };
@@ -46,33 +48,104 @@ static void say(struct T3* t3, const char* what, uint32_t address, uint32_t valu
 	}
 }
 
+// The converter measures the stick, what is plugged in below, or the battery, and says with each sample what it is of
+static void convert(struct W4200* g) {
+	g->sampleCount = 0;
+	switch (*reg(g, CONVERTER_INPUT) & 7) {
+	case 0:
+		g->samples[1] = 1u << 24 | g->stickX;
+		g->samples[0] = 2u << 24 | g->stickY;
+		g->sampleCount = 2;
+		break;
+	case 1:   // nothing is
+		g->samples[0] = 9u << 24 | 1023;
+		g->sampleCount = 1;
+		break;
+	case 2:
+		g->samples[0] = 10u << 24 | BATTERY;
+		g->sampleCount = 1;
+		break;
+	}
+}
+
 static void setRegister(struct T3* t3, uint32_t number, uint32_t value);
 
-// Fills a rectangle of the picture it draws to, within what may be drawn
-static void paint(struct T3* t3, int left, int top, int width, int height) {
-	struct W4200* const g = &t3->w4200;
-	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), at = *reg(g, TARGET_AT) & 0xffffff, pitch = *reg(g, TARGET_PITCH) & 0x3fff;
-	uint16_t const colour = (uint16_t) *reg(g, BRUSH_COLOUR);
-	int const right = left + width < (int) (end & 0x3fff) ? left + width : (int) (end & 0x3fff);
-	int const bottom = top + height < (int) (end >> 16 & 0x3fff) ? top + height : (int) (end >> 16 & 0x3fff);
-	left = left > (int) (first & 0x3fff) ? left : (int) (first & 0x3fff);
-	top = top > (int) (first >> 16 & 0x3fff) ? top : (int) (first >> 16 & 0x3fff);
-	for (int y = top; y < bottom; ++y) {
-		for (int x = left; x < right; ++x) {
-			uint8_t* const p = w4200Memory(t3, at + ((uint32_t) y * pitch + (uint32_t) x) * 2);
-			if (p) {
-				memcpy(p, &colour, 2);
-			}
+// Every raster operation is a table of what comes out for each of the eight mixes of brush, source and what was there
+static uint16_t mix(unsigned operation, uint16_t brush, uint16_t source, uint16_t there) {
+	uint16_t out = 0;
+	for (unsigned i = 0; i < 8; ++i) {
+		if (operation >> i & 1) {
+			out |= (uint16_t) ((i & 4 ? brush : ~brush) & (i & 2 ? source : ~source) & (i & 1 ? there : ~there));
 		}
+	}
+	return out;
+}
+
+// One line of a picture, from its source when there is one. A dot that has the colour of what is clear is left out
+static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, bool clear, uint16_t clearColour) {
+	struct W4200* const g = &t3->w4200;
+	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), at = *reg(g, TARGET_AT) & 0xfffffe, pitch = *reg(g, TARGET_PITCH) & 0x3fff;
+	uint16_t const brush = (uint16_t) *reg(g, BRUSH_COLOUR), mask = (uint16_t) *reg(g, DRAW_MASK);
+	unsigned const operation = *reg(g, DRAW_CONTROL) >> 17 & 0xff;
+	if (y < (int) (first >> 16 & 0x3fff) || y >= (int) (end >> 16 & 0x3fff)) {
+		return;
+	}
+	for (int i = 0; i < width; ++i) {
+		if (x + i < (int) (first & 0x3fff) || x + i >= (int) (end & 0x3fff) || (clear && source[i] == clearColour)) {
+			continue;
+		}
+		uint8_t* const p = w4200Memory(t3, at + ((uint32_t) y * pitch + (uint32_t) (x + i)) * 2);
+		if (p) {
+			uint16_t there;
+			memcpy(&there, p, 2);
+			uint16_t const out = (uint16_t) ((mix(operation, brush, source ? source[i] : 0, there) & mask) | (there & ~mask));
+			memcpy(p, &out, 2);
+		}
+	}
+}
+
+// Copies a part of a picture, from the side that keeps what is still to be copied
+static void copy(struct T3* t3, uint32_t from, uint32_t to, uint32_t size, bool clear, uint16_t clearColour) {
+	struct W4200* const g = &t3->w4200;
+	uint32_t const at = *reg(g, SOURCE_AT) & 0xfffffe, pitch = *reg(g, SOURCE_PITCH) & 0x3fff;
+	int const width = (int) (size >> 16 & 0xfff), height = (int) (size & 0xfff), x = (int16_t) (to >> 16), y = (int16_t) to;
+	uint32_t const fromX = from >> 16 & 0x3fff, fromY = from & 0x3fff;
+	bool const upwards = at == (*reg(g, TARGET_AT) & 0xfffffe) && y > (int) fromY;
+	static uint16_t line[0x1000];
+	for (int i = 0; i < height; ++i) {
+		int const row = upwards ? height - 1 - i : i;
+		for (int j = 0; j < width; ++j) {
+			const uint8_t* const p = w4200Memory(t3, at + ((fromY + (uint32_t) row) * pitch + fromX + (uint32_t) j) * 2);
+			line[j] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+		}
+		drawLine(t3, x, y + row, width, line, clear, clearColour);
 	}
 }
 
 static void command(struct T3* t3, unsigned number, const uint32_t* words, uint32_t count) {
 	switch (number) {
+	case 0x19: {   // a picture that comes with the command
+		int const width = (int) (words[1] & 0xfff), height = (int) (words[1] >> 16 & 0xfff);
+		uint32_t const step = ((uint32_t) width + 1) / 2;
+		for (int y = 0; y < height && 2 + ((uint32_t) y + 1) * step <= count; ++y) {
+			drawLine(t3, (int16_t) words[0], (int16_t) (words[0] >> 16) + y, width, (const uint16_t*) (words + 2 + (uint32_t) y * step), false, 0);
+		}
+		break;
+	}
 	case 0x1a:
 		for (uint32_t i = 0; i + 1 < count; i += 2) {
-			paint(t3, (int) (words[i] >> 16), (int) (words[i] & 0xffff), (int) (words[i + 1] >> 16), (int) (words[i + 1] & 0xffff));
+			for (uint32_t y = 0; y < (words[i + 1] & 0xfff); ++y) {
+				drawLine(t3, (int16_t) (words[i] >> 16), (int16_t) words[i] + (int) y, (int) (words[i + 1] >> 16 & 0xfff), NULL, false, 0);
+			}
 		}
+		break;
+	case 0x1b:
+		for (uint32_t i = 0; i + 2 < count; i += 3) {
+			copy(t3, words[i], words[i + 1], words[i + 2], false, 0);
+		}
+		break;
+	case 0x1c:
+		copy(t3, words[3], words[4], words[5], (words[0] & 7) == 5, (uint16_t) words[1]);
 		break;
 	default:
 		say(t3, "unknown command", number, count);
@@ -107,6 +180,9 @@ static void runRing(struct T3* t3) {
 }
 
 static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
+	if (number == CONVERTER_START && (value & ~*reg(&t3->w4200, number) & 0x400)) {
+		convert(&t3->w4200);
+	}
 	if (number == RING_AT) {   // a new ring starts at its beginning
 		*reg(&t3->w4200, RING_READ) = 0;
 	}
@@ -133,6 +209,10 @@ static uint32_t readRegister(struct T3* t3, uint32_t number) {
 	switch (number) {
 	case CHIP:
 		return 0x57441002;
+	case CONVERTER_COUNT:
+		return (value & ~0x01f00000u) | (uint32_t) t3->w4200.sampleCount << 20;
+	case CONVERTER_SAMPLES:
+		return t3->w4200.sampleCount ? t3->w4200.samples[--t3->w4200.sampleCount] : 0;
 	case MEMORY_STATUS:
 		return value | 1;
 	case SCREEN_LOCK:   // nothing waits for the picture's end
@@ -184,4 +264,6 @@ void w4200Reset(struct T3* t3) {
 	struct W4200* const g = &t3->w4200;
 	memset(g, 0, sizeof(*g));
 	g->settings[4] = 1;
+	g->stickX = g->stickY = 512;
+	*reg(g, DRAW_MASK) = 0xffffffff;
 }

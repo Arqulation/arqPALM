@@ -76,6 +76,10 @@ static struct T3DmaChannel* soundChannel(struct T3Chip*);
 static void soundRun(struct T3*, uint32_t ticks);
 
 void t3Pen(struct T3* t3, bool down, int x, int y) {
+	if (t3->zodiac) {
+		mx1Pen(t3, down, x, y);
+		return;
+	}
 	struct T3Chip* const c = &t3->chip;
 	x = x < 0 ? 0 : x >= T3_WIDTH ? T3_WIDTH - 1 : x;
 	y = y < 0 ? 0 : y >= T3_HEIGHT ? T3_HEIGHT - 1 : y;
