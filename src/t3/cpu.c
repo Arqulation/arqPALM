@@ -454,8 +454,12 @@ static bool cpWrite(struct T3* t3, uint32_t opcode, uint32_t value) {
 		if (two == 1) {
 			cp->auxiliary = value;
 		} else {
+			// The rest is of the caches and the clock, which the Zodiac's system changes around every wait
+			bool const maps = (value ^ cp->control) & (CONTROL_MMU | CONTROL_ALIGN | CONTROL_SYSTEM | CONTROL_ROM | CONTROL_VECTORS);
 			cp->control = value;
-			t3ForgetPages(t3);
+			if (maps) {
+				t3ForgetPages(t3);
+			}
 		}
 		break;
 	case 2:

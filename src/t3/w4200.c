@@ -15,8 +15,8 @@ enum { RING_SIZE = 64 << 10, BATTERY = 890 };   // the end of the inner memory
 
 uint8_t* w4200Memory(struct T3* t3, uint32_t at) {
 	uint8_t* const memory = t3->ram + W4200_MEMORY_AT;
-	if (at - RING_WINDOW < RING_SIZE) {
-		at += INNER + INNER_SIZE - RING_SIZE - RING_WINDOW;
+	if (at - RING_WINDOW < 2 * RING_SIZE) {   // twice, so that a command may be written over the ring's end
+		at = INNER + INNER_SIZE - RING_SIZE + (at & (RING_SIZE - 1));
 	}
 	return at >= OUTER && at - OUTER < W4200_MEMORY_SIZE ? memory + (at - OUTER) : at - INNER < INNER_SIZE ? memory + W4200_MEMORY_SIZE + (at - INNER) : NULL;
 }
