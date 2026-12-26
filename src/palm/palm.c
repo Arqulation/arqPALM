@@ -250,7 +250,7 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 	}
 	if (address >= REGISTERS) {
 		enum { LSSA = 0xfffffa00 };   // where in the memory the chip's own picture starts
-		if (address - LSSA < 4 && screenOf(palm) != PALM_GREY && palmCpuPc() < palmModels[palm->model].ramSize) {
+		if (address - LSSA < 4 && screenOf(palm) != PALM_GREY && palmCpuPc() - palmModels[palm->model].rom >= palmModels[palm->model].romSize) {
 			palm->wantsGrey = true;
 		}
 		dbWrite(&palm->m.db, &palm->board, address - REGISTERS, data, upper, lower);

@@ -75,10 +75,10 @@ static void called(void) {
 	if (alerts) {
 		tell((uint16_t) palmRead(&palm, from, true, true), sp);
 	}
-	if (from >= palmModels[palm.model].ramSize || callsLeft <= 0) {
+	if (from - palmModels[palm.model].rom < palmModels[palm.model].romSize || callsLeft <= 0) {
 		return;
 	}
-	uint16_t const number = ramWord(from);
+	uint16_t const number = (uint16_t) palmRead(&palm, from, true, true);
 	if ((from ^ (uint32_t) number << 12) == lastCall) {
 		return;
 	}
