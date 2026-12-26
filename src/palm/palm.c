@@ -136,13 +136,21 @@ static bool blanking(const struct Palm* palm) { return palm->m.db.tick % PALM_FR
 // The first DragonBall's machines have their memory where its second chip select is, over and over in that, and what is
 // first of it at 0 too
 static inline bool memoryAgain(const struct Palm* palm, uint32_t address) {
-	return palmModels[palm->model].chip == DB_FIRST && in(&palm->map.a[1], address);
+	return (palmModels[palm->model].chip == DB_FIRST && in(&palm->map.a[1], address)) ||
+		(palmModels[palm->model].ramSize == 16 << 20 && (in(&palm->map.d[0], address) || in(&palm->map.d[1], address)));
+}
+
+// Where that is in the memory. One of 16 MB has it over and over too, and in fewer places while its controller is set up
+// for a smaller chip, which is how the m515's system finds out what it has
+static inline uint32_t memoryPlace(const struct Palm* palm, uint32_t address) {
+	address &= palmModels[palm->model].ramSize - 1;
+	return palm->memory ? address : address & dbDramLines(&palm->m.db);
 }
 
 static __attribute__((noinline)) uint16_t readElsewhere(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 	uint16_t data = 0;
 	if (memoryAgain(palm, address)) {
-		return word(palm->ram + (address & (palmModels[palm->model].ramSize - 1)));
+		return word(palm->ram + memoryPlace(palm, address));
 	}
 	if (address - PALM_WINDOW < PALM_WINDOW_SIZE && (palm->loader || palm->m.handleEvent)) {
 		return palmWindowRead(palm, address);
@@ -176,7 +184,7 @@ uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 		// (The reset vectors: without the boot program they are the system's own)
 		return word(palm->rom + ((address < 8 ? palm->romStart + address : address) & (palmModels[palm->model].romSize - 1)));
 	}
-	if (address < palmModels[palm->model].ramSize) {
+	if (address < palm->memory) {
 		return word(palm->ram + address);
 	}
 	if (in(&palm->map.a[0], address)) {
@@ -187,13 +195,13 @@ uint16_t palmRead(struct Palm* palm, uint32_t address, bool upper, bool lower) {
 }
 
 void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, bool lower) {
-	if (address < palmModels[palm->model].ramSize) {
+	if (address < palm->memory) {
 		palm->touched[address >> PALM_TOUCH] = 0xff;
 		put(palm->ram + address, data, upper, lower);
 		return;
 	}
 	if (memoryAgain(palm, address)) {
-		address &= palmModels[palm->model].ramSize - 1;
+		address = memoryPlace(palm, address);
 		palm->touched[address >> PALM_TOUCH] = 0xff;
 		put(palm->ram + address, data, upper, lower);
 		return;
@@ -392,6 +400,8 @@ static void driven(void* context, enum DbPort port) {
 static void mapped(void* context) {
 	struct Palm* const palm = context;
 	palm->map = dbMap(&palm->m.db);
+	uint32_t const size = palmModels[palm->model].ramSize;
+	palm->memory = size == 16 << 20 && (dbDramLines(&palm->m.db) & (size - 2)) != size - 2 ? 0 : size;
 }
 
 static void ticked(void* context, uint32_t high, uint32_t clocks) {
@@ -458,7 +468,7 @@ void palmRunFrame(struct Palm* palm) {
 
 // --- States: a header, the machine, the processor and the memory the model has
 
-enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 6, HEADER = 4 * sizeof(uint32_t), MARK = 3 * sizeof(uint32_t), TAIL = sizeof(uint32_t) };
+enum { STATE_MAGIC = 0x4d4c4150, STATE_VERSION = 7, HEADER = 4 * sizeof(uint32_t), MARK = 3 * sizeof(uint32_t), TAIL = sizeof(uint32_t) };
 
 static size_t memorySize(const struct Palm* palm) { return palmModels[palm->model].ramSize + (screenOf(palm) == PALM_MEDIAQ ? MQ_SIZE : 0); }
 static size_t memoryAt(const struct Palm* palm) { return HEADER + sizeof(palm->m) + palmCpuStateSize(); }

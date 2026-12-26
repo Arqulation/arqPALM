@@ -9,7 +9,7 @@
 enum {
 	SCR = 0x000, PCR = 0x003, IDR = 0x004, IODCR = 0x008,
 	CSGBA = 0x100, CSGBB = 0x102, CSGBC = 0x104, CSGBD = 0x106, CSUGBA = 0x108, CSCTRL1 = 0x10a, CSCTRL2 = 0x10c,
-	CSA = 0x110, CSB = 0x112, CSC = 0x114, CSD = 0x116, EMUCS = 0x118, CSCTRL3 = 0x150,
+	DRAMMC = 0xc00, CSA = 0x110, CSB = 0x112, CSC = 0x114, CSD = 0x116, EMUCS = 0x118, CSCTRL3 = 0x150,
 	PLLCR = 0x200, PLLFSR = 0x202, PCTLR = 0x207,
 	IVR = 0x300, ICR = 0x302, IMR = 0x304, ISR = 0x30c, IPR = 0x310, ILCR = 0x314,
 	PORTS = 0x400, PORTS_END = 0x450, DIR = 0, DATA = 1, PULL = 2, SEL = 3, PDPOL = 0x41c, PDIRQEN = 0x41d, PDKBEN = 0x41e, PDIRQEG = 0x41f,
@@ -355,6 +355,17 @@ struct DbMap dbMap(const struct DbState* s) {
 	// From a reset until it is set up, the first select answers everywhere
 	map.bootEverywhere = !(get(s, CSA) & 1);
 	return map;
+}
+
+// The VZ's address lines that reach a synchronous DRAM of 128 Mbit, 16 bits wide and wired as the manual's table 7-4 has
+// it (table 7-6 for what each field of the register chooses). A system tries settings to find the size of its memory: with
+// one for a smaller chip a line is left out, and two places are the same one.
+uint32_t dbDramLines(const struct DbState* s) {
+	uint16_t const mc = get(s, DRAMMC);
+	static const uint8_t row12[4] = { 10, 21, 23, 0 }, row0[4] = { 11, 22, 23, 0 };
+	uint32_t const always = 0x0007f000 | 0x000001fe | 1u << 23;   // rows PA12 to 18, columns PA1 to 8, the second bank line
+	return (always | 1u << row12[mc >> 14] | 1u << row0[mc >> 12 & 3] | 1u << (mc & 0x0800 ? 22 : 20) | 1u << (mc & 0x0400 ? 21 : 19) |
+		1u << (mc & 0x0200 ? 19 : 9) | 1u << (mc & 0x0100 ? 20 : 10) | 1u << (mc & 0x0020 ? 1 : 9)) & ~1u;
 }
 
 // --- The screen controller
@@ -904,7 +915,7 @@ void dbWrite(struct DbState* s, const struct DbBoard* board, uint32_t offset, ui
 	case UART1 + URX:
 	case UART2 + URX: return;   // to read only
 	case CSGBA: case CSGBB: case CSGBC: case CSGBD: case CSUGBA: case CSCTRL1: case CSCTRL2: case CSCTRL3:
-	case CSA: case CSB: case CSC: case CSD:
+	case CSA: case CSB: case CSC: case CSD: case DRAMMC:
 		put(s, offset, data, upper, lower);
 		board->mapped(board->context);
 		return;

@@ -15,6 +15,9 @@ calls and starts by itself. When its data is in a second zip beside it, "Name (U
 (LoRes).zip", that is found and put in too. Games made for Palm OS 5 say that they need it: these machines have Palm
 OS 1 to 4. An older system turns many games away: the III has 3.0 or 3.3, and quite a few ask for 3.5.
 
+The m515, which the Machine option starts with, runs nearly everything. A game's edition for grey screens may refuse it or
+look wrong on it: take the colour edition, or a grey machine such as the Vx.
+
 A game collection sold on a memory card is an image of the whole card (`.bin` or `.img`, or in a `.zip`). It goes into
 the slot of the m515, m505 or m130, and the launcher shows its programs. The card is write-protected here:
 scores go into the Palm's own memory.

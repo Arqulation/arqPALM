@@ -40,8 +40,41 @@ enum { CALLS_STUB = 0xd0, NOTHING = PALM_WINDOW + PALM_WINDOW_SIZE };   // the f
 
 static uint16_t ramWord(uint32_t at) { return (uint16_t) palmRead(&palm, at, true, true); }
 
+static bool alerts;
+static uint32_t lastText;
+
+// What the system tells the user: a fatal alert's text, or what a program puts into an alert of its own
+static void tell(uint16_t number, uint32_t sp) {
+	enum { FATAL = 0xa084, ALERT = 0xa192, CUSTOM = 0xa194 };
+	if (number != FATAL && number != ALERT && number != CUSTOM) {
+		return;
+	}
+	uint32_t const first = (uint32_t) ramWord(sp + 6) << 16 | ramWord(sp + 8);
+	if ((first ^ sp) == lastText) {
+		return;   // (the vector is read a word at a time)
+	}
+	lastText = first ^ sp;
+	printf(number == FATAL ? "FATAL" : "ALERT %u", ramWord(sp + 6));
+	for (uint32_t at = sp + 6 + (number == FATAL ? 0 : 2); number != ALERT && at < sp + 6 + (number == FATAL ? 4 : 14); at += 4) {
+		uint32_t text = (uint32_t) ramWord(at) << 16 | ramWord(at + 2);
+		printf(" \"");
+		for (int i = 0; text && i < 120; i++, text++) {
+			uint8_t const c = (uint8_t) (palmRead(&palm, text & ~1u, true, true) >> (text & 1 ? 0 : 8));
+			if (!c) {
+				break;
+			}
+			putchar(c < 32 || c > 126 || c == '|' ? ' ' : c);
+		}
+		putchar('"');
+	}
+	putchar('\n');
+}
+
 static void called(void) {
 	uint32_t const sp = palmCpuStack(), from = (uint32_t) ramWord(sp + 2) << 16 | ramWord(sp + 4);
+	if (alerts) {
+		tell((uint16_t) palmRead(&palm, from, true, true), sp);
+	}
 	if (from >= palmModels[palm.model].ramSize || callsLeft <= 0) {
 		return;
 	}
@@ -215,6 +248,11 @@ int main(int argc, char** argv) {
 		if (seenLeft > 0 && frame == (getenv("SEENFROM") ? atoi(getenv("SEENFROM")) : 0)) {
 			palm.seen = seen;
 		}
+		if (getenv("ALERTS") && frame == 0) {
+			alerts = true;
+			palm.seen = seen;
+			watchCalls();
+		}
 		if (getenv("CALLS") && frame == (getenv("CALLSFROM") ? atoi(getenv("CALLSFROM")) : 0)) {
 			callsLeft = atol(getenv("CALLS"));
 			watchCalls();
@@ -269,6 +307,8 @@ int main(int argc, char** argv) {
 	}
 	if (getenv("CPU")) {
 		palmCpuShow();
+		printf("CSC %04x CSD %04x DRAMMC %04x\n", palmRead(&palm, 0xfffff114, true, true), palmRead(&palm, 0xfffff116, true, true),
+			palmRead(&palm, 0xfffffc00, true, true));
 		showCalls();
 	}
 	uint32_t const ramSize = palmModels[palm.model].ramSize;

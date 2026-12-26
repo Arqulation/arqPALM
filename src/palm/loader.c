@@ -17,7 +17,7 @@ enum {
 	EVT_GET_EVENT = 0xa11d,
 	SYS_HANDLE_EVENT = 0xa0a9,
 	FILTER = 0x300,
-	LONGEST = 3000,         // frames, for a system to start and take everything
+	LONGEST = 3000,         // frames, for a system to start, or to do one thing it was asked
 };
 
 enum {
@@ -324,6 +324,7 @@ uint16_t palmWindowRead(struct Palm* palm, uint32_t address) {
 		return 0;
 	}
 	if (address == WINDOW + COUNT) {
+		palm->loader->calls++;
 		advance(palm);
 	}
 	return palmHalf(palm->loader->window + (address & (PALM_WINDOW_SIZE - 2)));
@@ -354,7 +355,12 @@ static int pass(struct Palm* palm, const struct PalmFiles* files, bool start) {
 	}
 	palm->loader = &l;
 	uint32_t entry = 0;
+	unsigned done = 0;
 	for (int frame = 0; frame < LONGEST && l.step != OVER; frame++) {
+		if (l.calls != done) {   // it is getting on, if slowly: a big reference work has many thousand records
+			done = l.calls;
+			frame = 0;
+		}
 		palmRunFrame(palm);
 		// Its table is made as it starts, and may be made anew: whatever call is there is led here
 		uint32_t const table = palmLong(palm->ram + TABLE);

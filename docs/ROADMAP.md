@@ -46,7 +46,8 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
 - [x] The m130's colour screen chip and its drawing engine, worked out from its system for want of a document
 - [ ] The m500 and IIIe (no ROM of either yet)
 - [x] A choice when there are several ROMs for one machine, such as the Japanese Palm V's
-- [ ] The machine a game needs, by what it asks of the system
+- [x] The machine a game needs: left to the Machine option. Of 3,493 programs tried on the m515 about 14 failed there and ran on a
+      grey machine, nearly all of them a game's edition for grey screens beside one for colour, so nothing is guessed
 
 ## 4. ARM machines with Palm OS 5
 

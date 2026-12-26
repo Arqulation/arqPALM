@@ -25,6 +25,9 @@ static uint64_t get(const uint8_t* p, int bytes) {
 	return v;
 }
 
+// An m515's system once found half of its memory here, and clears one of another size than it has: those are told apart
+static char edition(const struct Palm* palm) { return palm->model == PALM_M515 ? '2' : magic[7]; }
+
 static uint32_t machine(const struct Palm* palm) { return palm->model | (uint32_t) palm->version << 8; }
 static unsigned pages(const struct Palm* palm) { return palmModels[palm->model].ramSize / PALM_PAGE; }
 
@@ -98,6 +101,7 @@ uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t n
 		return NULL;
 	}
 	memcpy(data, magic, sizeof(magic));
+	data[7] = (uint8_t) edition(palm);
 	put(data + MODEL, machine(palm), 4);
 	put(data + COUNT, pages(palm), 4);
 	dbClockGet(&palm->m.db, data + CLOCK);
@@ -117,7 +121,7 @@ uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t n
 }
 
 bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t now) {
-	if (size < HEAD + 4 || size > UINT32_MAX || memcmp(data, magic, sizeof(magic)) || get(data + MODEL, 4) != machine(palm) ||
+	if (size < HEAD + 4 || size > UINT32_MAX || memcmp(data, magic, sizeof(magic) - 1) || data[7] != edition(palm) || get(data + MODEL, 4) != machine(palm) ||
 		get(data + COUNT, 4) != pages(palm) || get(data + size - 4, 4) != crc32(crc32(0, NULL, 0), data, (uInt) (size - 4))) {
 		return false;
 	}

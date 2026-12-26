@@ -97,6 +97,8 @@ void dbPins(struct DbState* s, const struct DbBoard* board);
 uint8_t dbOutputs(const struct DbState* s, enum DbPort port);
 uint8_t dbVector(const struct DbState* s);
 struct DbMap dbMap(const struct DbState* s);
+// The address lines its DRAM controller hands to a chip of 16 MB, a bit for each
+uint32_t dbDramLines(const struct DbState* s);
 // A state that was loaded, which may be a made-up one: put in range
 void dbLoaded(struct DbState* s);
 

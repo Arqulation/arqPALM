@@ -99,7 +99,7 @@ struct PalmLoader {
 	int step, file, failed;
 	bool start;   // the program, once everything is in
 	uint32_t database, handle, info;
-	unsigned item, record;
+	unsigned item, record, calls;
 	struct PalmItem now;
 };
 
@@ -111,6 +111,7 @@ struct Palm {
 	uint8_t version;     // its ROM, as palmRoms has it
 	struct PalmInput input;
 	struct PalmState m;
+	uint32_t memory;     // how much is there to be had at once from 0: all of it, or none while it is being set up
 	struct DbMap map;    // made from the chip selects
 	struct DbBoard board;
 	const uint8_t* card;   // the image of the one for its slot, the caller's

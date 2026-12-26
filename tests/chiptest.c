@@ -319,6 +319,15 @@ static void screenTest(void) {
 	is("sixteen greys, each darker than the last", darker, 1);
 }
 
+static void memoryTest(void) {
+	begin("address multiplexer (7.3.1)");
+	wr(0xc00, 0x0f00);
+	is("set for a chip of 128 Mbit all its lines are there", dbDramLines(&chip) & 0xfffffe, 0xfffffe);
+	is("and no 24th", dbDramLines(&chip) >> 24, 0);
+	wr(0xc00, 0x4020);
+	is("set for one of 64 Mbit line 22 isn't", dbDramLines(&chip) & 0xfffffe & ~0x200u, 0xbffffe & ~0x200u);
+}
+
 int main(void) {
 	clockTest();
 	timerTest();
@@ -327,6 +336,7 @@ int main(void) {
 	serialTest();
 	portTest();
 	screenTest();
+	memoryTest();
 	printf("%u of %u right\n", checked - failed, checked);
 	return failed != 0;
 }
