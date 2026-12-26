@@ -683,7 +683,7 @@ void retro_reset(void) {
 	palmInsert(&palm, true);
 }
 
-static size_t machineStateSize(void) { return t3 ? t3StateSize() + sizeof(t3Heard) : palmStateSize(&palm); }
+static size_t machineStateSize(void) { return t3 ? t3StateSize(t3) + sizeof(t3Heard) : palmStateSize(&palm); }
 size_t retro_serialize_size(void) { return loaded ? machineStateSize() + sizeof(stylus) : 0; }
 
 bool retro_serialize(void* data, size_t size) {
@@ -699,7 +699,7 @@ bool retro_serialize(void* data, size_t size) {
 		} else {
 			t3SaveState(t3, data);
 		}
-		memcpy((uint8_t*) data + t3StateSize(), t3Heard, sizeof(t3Heard));
+		memcpy((uint8_t*) data + t3StateSize(t3), t3Heard, sizeof(t3Heard));
 	} else if (quick) {
 		palmSaveQuick(&palm, data);
 	} else {
@@ -710,11 +710,11 @@ bool retro_serialize(void* data, size_t size) {
 }
 
 bool retro_unserialize(const void* data, size_t size) {
-	if (!loaded || size < retro_serialize_size() || !(t3 ? t3LoadState(t3, data, t3StateSize()) : palmLoadState(&palm, data, palmStateSize(&palm)))) {
+	if (!loaded || size < retro_serialize_size() || !(t3 ? t3LoadState(t3, data, t3StateSize(t3)) : palmLoadState(&palm, data, palmStateSize(&palm)))) {
 		return false;
 	}
 	if (t3) {
-		memcpy(t3Heard, (const uint8_t*) data + t3StateSize(), sizeof(t3Heard));
+		memcpy(t3Heard, (const uint8_t*) data + t3StateSize(t3), sizeof(t3Heard));
 	}
 	memcpy(&stylus, (const uint8_t*) data + machineStateSize(), sizeof(stylus));
 	stylus.x = within(stylus.x, pictureWidth() * 256);

@@ -102,8 +102,8 @@ int main(int argc, char** argv) {
 	}
 	int const flip = getenv("FLIP") ? atoi(getenv("FLIP")) : 0;
 	// LOAD=file starts from a state, SAVE=file keeps one at the end (its empty parts take no room on the disk)
-	uint8_t* const state = malloc(t3StateSize());
-	if (getenv("LOAD") && (!(f = fopen(getenv("LOAD"), "rb")) || !state || fread(state, 1, t3StateSize(), f) != t3StateSize() || !t3LoadState(t3, state, t3StateSize()))) {
+	uint8_t* const state = malloc(t3StateSize(t3));
+	if (getenv("LOAD") && (!(f = fopen(getenv("LOAD"), "rb")) || !state || fread(state, 1, t3StateSize(t3), f) != t3StateSize(t3) || !t3LoadState(t3, state, t3StateSize(t3)))) {
 		fprintf(stderr, "no state\n");
 		return 1;
 	}
@@ -254,7 +254,7 @@ int main(int argc, char** argv) {
 	if (getenv("SAVE") && state && (f = fopen(getenv("SAVE"), "wb"))) {
 		static const uint8_t nothing[4096];
 		t3SaveState(t3, state);
-		size_t const size = t3StateSize();
+		size_t const size = t3StateSize(t3);
 		for (size_t at = 0; at < size; at += 4096) {
 			size_t const part = size - at < 4096 ? size - at : 4096;
 			if (part == 4096 && !memcmp(state + at, nothing, part)) {

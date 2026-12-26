@@ -105,6 +105,7 @@ static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* sou
 			memcpy(&there, p, 2);
 			uint16_t const out = (uint16_t) ((mix(operation, brush, source ? source[i] : 0, there) & mask) | (there & ~mask));
 			memcpy(p, &out, 2);
+			t3->touched[(p - t3->ram) >> 12] = 0xff;
 		}
 	}
 }
@@ -305,10 +306,13 @@ void w4200Write(struct T3* t3, uint32_t at, uint32_t value, uint32_t mask) {
 	}
 }
 
+bool w4200Lies(const struct T3* t3) { return t3->w4200.registers[SCREEN_CONTROL / 4] & 0x30; }
+
 // The panel stands on its side, so a picture as the user sees it is read turned: down its lines, from their ends
 void w4200Draw(struct T3* t3) {
 	struct W4200* const g = &t3->w4200;
-	uint32_t const pitch = *reg(g, SCREEN_PITCH) & 0xffff, turned = *reg(g, SCREEN_CONTROL) & 0x30;
+	uint32_t const pitch = *reg(g, SCREEN_PITCH) & 0xffff;
+	bool const turned = w4200Lies(t3);
 	uint32_t const from = (*reg(g, SCREEN_AT) & 0xfffffc) - (turned ? T3_HEIGHT * 2 - 4 : 0);
 	t3->width = turned ? T3_HEIGHT : T3_WIDTH;
 	t3->height = turned ? T3_WIDTH : T3_HEIGHT;

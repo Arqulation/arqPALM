@@ -278,8 +278,11 @@ static void penLines(struct T3* t3) {
 void mx1Pen(struct T3* t3, bool down, int x, int y) {
 	struct Mx1* const m = &t3->mx1;
 	if (down) {
-		m->pen.x = (uint16_t) (40 + x * 430 / T3_HEIGHT);
-		m->pen.y = (uint16_t) (40 + y * 430 / T3_WIDTH);
+		// The panel stands; when the picture lies, its left side is the panel's foot. Readings fall to the right and downwards
+		bool const lies = w4200Lies(t3);
+		int const across = lies ? y : x, along = lies ? T3_HEIGHT - 1 - x : y;
+		m->pen.x = (uint16_t) (470 - across * 430 / T3_WIDTH);
+		m->pen.y = (uint16_t) (470 - along * 430 / T3_HEIGHT);
 	}
 	m->pen.down = down;
 	penLines(t3);

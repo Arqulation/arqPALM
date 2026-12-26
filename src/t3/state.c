@@ -13,10 +13,12 @@
 enum { PAGE = 4096, PAGES = T3_RAM_SIZE / PAGE };
 
 struct Header { char name[8]; uint32_t mark, unused; };
-static const char stateName[8] = "arqT3 4";
-enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 + sizeof(struct T3Slot), MEMORY_AT = sizeof(struct Header) + STATE_REST };
+static const char stateNames[2][9] = { "arqT3 4\0", "arqZod 1" };
+enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 + sizeof(struct T3Slot), ZODIAC_REST = sizeof(struct Mx1) + sizeof(struct W4200) };
 
-size_t t3StateSize(void) { return MEMORY_AT + T3_RAM_SIZE + 4; }
+static size_t memoryAt(const struct T3* t3) { return sizeof(struct Header) + STATE_REST + (t3->zodiac ? ZODIAC_REST : 0); }
+
+size_t t3StateSize(const struct T3* t3) { return memoryAt(t3) + T3_RAM_SIZE + 4; }
 
 static void part(uint8_t** at, void* it, size_t size, bool save) {
 	if (save) {
@@ -36,19 +38,23 @@ static void parts(struct T3* t3, uint8_t* at, bool save) {
 	part(&at, &t3->idle, 1, save);
 	part(&at, &t3->asleep, 1, save);
 	part(&at, &t3->slot, sizeof(t3->slot), save);
+	if (t3->zodiac) {
+		part(&at, &t3->mx1, sizeof(t3->mx1), save);
+		part(&at, &t3->w4200, sizeof(t3->w4200), save);
+	}
 }
 
 static void saveRest(const struct T3* t3, uint8_t* out, uint32_t mark) {
 	struct Header header = { .mark = mark };
-	memcpy(header.name, stateName, sizeof(stateName));
+	memcpy(header.name, stateNames[t3->zodiac], sizeof(header.name));
 	memcpy(out, &header, sizeof(header));
 	parts((struct T3*) t3, out + sizeof(header), true);
-	memcpy(out + MEMORY_AT + T3_RAM_SIZE, &mark, 4);
+	memcpy(out + memoryAt(t3) + T3_RAM_SIZE, &mark, 4);
 }
 
 void t3SaveState(const struct T3* t3, uint8_t* out) {
 	saveRest(t3, out, 0);
-	memcpy(out + MEMORY_AT, t3->ram, T3_RAM_SIZE);
+	memcpy(out + memoryAt(t3), t3->ram, T3_RAM_SIZE);
 }
 
 void t3ForgetPlaces(struct T3* t3) { memset(t3->places, 0, sizeof(t3->places)); }
@@ -59,7 +65,7 @@ static int placeOf(const struct T3* t3, const uint8_t* at) {
 		if (t3->places[i].at == at) {
 			uint32_t first, last;
 			memcpy(&first, at + offsetof(struct Header, mark), 4);
-			memcpy(&last, at + MEMORY_AT + T3_RAM_SIZE, 4);
+			memcpy(&last, at + memoryAt(t3) + T3_RAM_SIZE, 4);
 			return first && first == last && first == t3->places[i].mark ? i : -1;
 		}
 	}
@@ -80,7 +86,7 @@ void t3SaveQuick(struct T3* t3, uint8_t* out) {
 	uint8_t const bit = (uint8_t) (1u << place);
 	for (size_t n = 0; n < PAGES; ++n) {
 		if (!known || (t3->touched[n] & bit)) {
-			memcpy(out + MEMORY_AT + n * PAGE, t3->ram + n * PAGE, PAGE);
+			memcpy(out + memoryAt(t3) + n * PAGE, t3->ram + n * PAGE, PAGE);
 			t3->touched[n] &= (uint8_t) ~bit;
 		}
 	}
@@ -105,16 +111,16 @@ static void loadPage(struct T3* t3, size_t n, const uint8_t* from) {
 }
 
 bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
-	if (size != t3StateSize() || memcmp(in, stateName, sizeof(stateName))) {
+	if (size != t3StateSize(t3) || memcmp(in, stateNames[t3->zodiac], 8)) {
 		return false;
 	}
 	int const place = placeOf(t3, in);
 	uint8_t const bit = (uint8_t) (place < 0 ? 0 : 1u << place);
 	for (size_t n = 0; n < PAGES; ++n) {
 		if (place < 0) {
-			loadPage(t3, n, in + MEMORY_AT + n * PAGE);
+			loadPage(t3, n, in + memoryAt(t3) + n * PAGE);
 		} else if (t3->touched[n] & bit) {
-			loadPage(t3, n, in + MEMORY_AT + n * PAGE);
+			loadPage(t3, n, in + memoryAt(t3) + n * PAGE);
 			t3->touched[n] = (uint8_t) ~bit;   // (the other places may have it as it was)
 		}
 	}

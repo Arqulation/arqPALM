@@ -237,7 +237,7 @@ void t3Button(struct T3*);
 void t3Run(struct T3*, uint32_t ticks);
 void t3Draw(struct T3*);
 // state.c
-size_t t3StateSize(void);
+size_t t3StateSize(const struct T3*);
 void t3SaveState(const struct T3*, uint8_t* out);
 // The same, but for memory that is at out since a state was last taken or put back there: only what changed is written. Such a
 // state is put back as quickly. The memory of the T3 may be changed only by it running, or t3ForgetPlaces called
@@ -296,6 +296,7 @@ uint32_t t3NextEvent(const struct T3*);
 void t3Interrupt(struct T3*, int number, bool on);
 // w4200.c, by what is in its window
 void w4200Reset(struct T3*);
+bool w4200Lies(const struct T3* t3);
 void w4200Draw(struct T3*);
 void w4200Run(struct T3*, uint32_t ticks);
 uint8_t* w4200Memory(struct T3*, uint32_t at);
