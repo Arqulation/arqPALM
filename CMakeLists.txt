@@ -34,6 +34,8 @@ add_library(arq_palm STATIC src/palm/palm.c src/palm/cpu.c src/palm/dragonball.c
 # The T3's recompiler, where there is a backend for the host
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
 	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/a64/backend.c)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/a32/backend.c)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT WIN32)
 	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/x64/backend.c)
 else()
