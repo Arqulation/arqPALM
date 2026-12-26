@@ -85,6 +85,7 @@ struct T3Chip {
 	struct T3DmaChannel dma[16];
 	uint32_t dmaRequest[40];
 	uint32_t lcd[4], lcdFrame[2], lcdStatus, lcdBranch[2];
+	uint16_t palette[256];
 	struct { uint32_t descriptor, source, id, command; } lcdDma[2];
 	uint32_t memory[32];
 	// The units that only keep what is written, by their page

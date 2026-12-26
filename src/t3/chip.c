@@ -573,21 +573,34 @@ void t3ChipReset(struct T3* t3) {
 	t3->chip.codec.aux = 0x800;
 }
 
-// The picture the LCD unit's first channel reads
+// The picture the LCD unit's first channel reads: frames of dots by the palette or of 16 bits, and the palette in between
 void t3Draw(struct T3* t3) {
 	struct T3Chip* const c = &t3->chip;
 	uint32_t at = c->lcdDma[0].descriptor;
-	int dot = 0;
+	unsigned const depth = 1u << (c->lcd[3] >> 24 & 7);
+	uint32_t const size = (uint32_t) T3_WIDTH * T3_HEIGHT * depth / 8;
+	uint32_t done = 0;
 	memset(t3->picture, 0, sizeof(t3->picture));
-	if (!(c->lcd[0] & 1)) {
+	if (!(c->lcd[0] & 1) || depth > 16) {
 		return;
 	}
-	for (int guard = 0; guard < 16 && dot < T3_WIDTH * T3_HEIGHT; ++guard) {
-		uint32_t const from = readWord(t3, at + 4), command = readWord(t3, at + 12);
-		if (!(command & 0x04000000)) {
-			for (uint32_t i = 0; i < (command & 0xfffff) && dot < T3_WIDTH * T3_HEIGHT; i += 2) {
+	for (int guard = 0; guard < 16 && done < size; ++guard) {
+		uint32_t const from = readWord(t3, at + 4) & ~7u, command = readWord(t3, at + 12), length = command & 0x1fffff;
+		if (command & 0x04000000) {
+			for (uint32_t i = 0; i < length / 2 && i < 256; ++i) {
+				c->palette[i] = (uint16_t) (readWord(t3, from + i * 2) >> (i & 1) * 16);
+			}
+		} else {
+			for (uint32_t i = 0; i < length && done < size; ++i, ++done) {
 				const uint8_t* const p = t3Memory(t3, from + i, false);
-				t3->picture[dot++] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+				uint8_t const byte = p ? *p : 0;
+				if (depth == 16) {
+					t3->picture[done >> 1] |= (uint16_t) (byte << (done & 1) * 8);
+				} else {
+					for (unsigned dot = 0; dot < 8 / depth; ++dot) {
+						t3->picture[done * (8 / depth) + dot] = c->palette[byte >> dot * depth & ((1u << depth) - 1)];
+					}
+				}
 			}
 		}
 		at = readWord(t3, at);
