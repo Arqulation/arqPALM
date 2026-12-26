@@ -183,8 +183,17 @@ int main(int argc, char** argv) {
 				t3Button(t3);
 			} else if (what[1] == 'o') {
 				t3PowerButton(t3, down);
+			} else if (what[1] == 'j') {   // the Zodiac's stick, as its converter reads it
+				int x = 512, y = 512;
+				sscanf(what + 2, "%d,%d", &x, &y);
+				t3->w4200.stickX = (uint16_t) x;
+				t3->w4200.stickY = (uint16_t) y;
 			} else if (what[1] == 'k') {
-				t3Pin(t3, atoi(what + 2), !down);
+				if (t3->zodiac) {   // 32 times the port, and which of it
+					mx1Pin(t3, atoi(what + 2) >> 5 & 3, atoi(what + 2) & 31, !down);
+				} else {
+					t3Pin(t3, atoi(what + 2), !down);
+				}
 			} else {
 				int x = 0, y = 0;
 				sscanf(what + 2, "%d,%d", &x, &y);
@@ -264,6 +273,13 @@ int main(int argc, char** argv) {
 			}
 		}
 		fclose(f);
+	}
+	for (int i = 0; t3->zodiac && i < 4; ++i) {
+		const struct Mx1Port* const p = &t3->mx1.port[i];
+		printf("port %d: out %08x direction %08x mask %08x sense %08x%08x status %08x\n", i, p->data, p->direction, p->mask, p->sense[1], p->sense[0], p->status);
+	}
+	if (t3->zodiac) {
+		printf("interrupts %016llx, on %016llx, now %016llx\n", (unsigned long long) t3->mx1.enabled, (unsigned long long) t3->mx1.source, (unsigned long long) (t3->mx1.enabled & t3->mx1.source));
 	}
 	// PEEK="10009014,25 ...": words of the system's memory at the end
 	for (const char* p = getenv("PEEK"); p && *p; p += strcspn(p, " "), p += strspn(p, " ")) {
