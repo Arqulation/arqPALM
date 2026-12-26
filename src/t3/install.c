@@ -142,7 +142,7 @@ static void hooked(struct T3* t3, bool first) {
 	t3->cpu = in->cpu;
 	unsigned const count = palmHalf(w + PALM_COUNT);
 	if (count == 0xffff) {
-		if (l->start && l->files->program >= 0) {
+		if (l->start && (l->files->program >= 0 || l->files->card)) {
 			setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + FILTER);
 		}
 		hookOff(t3);

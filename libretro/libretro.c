@@ -185,13 +185,16 @@ static void readStylus(void) {
 	}
 }
 
+// Whether there is a game, or a card with some
+static bool someGame(void) { return files.count || files.card; }
+
 static void readInput(void) {
 	readStylus();
 	if (t3) {
 		uint32_t held = 0;
 		for (int i = 0; i < T3_PAD; i++) {
 			// (Voice Memo would leave a game, which has no use for it)
-			bool const none = files.program >= 0 && t3Pad[i].button == T3_BUTTON_MEMO;
+			bool const none = someGame() && t3Pad[i].button == T3_BUTTON_MEMO;
 			held |= !none && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, t3Pad[i].id) ? 1u << t3Pad[i].button : 0;
 		}
 		t3Buttons(t3, held);
@@ -531,9 +534,6 @@ static void writeKeep(void) {
 	}
 	keepFailed = !good;
 }
-
-// Whether there is a game, or a card with some
-static bool someGame(void) { return files.count || files.card; }
 
 // The machine as it was left; false when there is nothing to go on from
 static bool readKeep(void) {
