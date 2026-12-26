@@ -40,8 +40,7 @@ struct PalmModel {
 	uint8_t rowPorts[3], rows[3];   // the buttons' three rows: each one's port, and its pin
 	uint8_t keys[3][4];         // what is in them
 	uint8_t id;         // what the buttons' pins say instead while port G's third is low (0: nothing)
-	uint8_t battery;    // the touch chip's input that is the battery
-	uint16_t charge;    // what it reads of a good one: a cell of 4.1 volts, or two fresh AAAs, each by its own divider
+	uint16_t charge;    // what it reads of a full one, by the scale the machine's systems have for it
 	uint8_t screen;     // what works its screen
 };
 extern const struct PalmModel palmModels[PALM_MODELS];

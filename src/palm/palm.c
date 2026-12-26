@@ -11,23 +11,23 @@
 #define M500_KEYS { { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }
 
 const struct PalmModel palmModels[PALM_MODELS] = {
-	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
-	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 2, 1680, PALM_S1D13706 },
-	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
-	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 6, 1680, PALM_GREY },
+	[PALM_M515] = { "m515", "Palm m515", 16 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 1680, PALM_S1D13706 },
+	[PALM_M505] = { "m505", "Palm m505", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, M500_KEYS, 0, 1680, PALM_S1D13706 },
+	[PALM_VX] = { "vx", "Palm Vx", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 3840, PALM_GREY },
+	[PALM_V] = { "v", "Palm V", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_F, DB_PORT_F, DB_PORT_F }, { 0x10, 0x20, 0x40 }, M500_KEYS, 0, 3840, PALM_GREY },
 	[PALM_M100] = { "m100", "Palm m100", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_B, DB_PORT_B, DB_PORT_B }, { 0x01, 0x08, 0x40 },
-		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 2, 3000, PALM_GREY },
-	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, { { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0, 2, 1680, PALM_MEDIAQ },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0x05, 4016, PALM_GREY },
+	[PALM_M130] = { "m130", "Palm m130", 8 << 20, 0x10000000, 4 << 20, 0x10000, DB_VZ, { DB_PORT_K, DB_PORT_K, DB_PORT_K }, { 0x20, 0x40, 0x80 }, { { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { 0, PALM_DOWN }, { PALM_POWER, PALM_UP } }, 0, 1680, PALM_MEDIAQ },
 	[PALM_VISOR] = { "visor", "Handspring Visor", 8 << 20, 0x10000000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_D, DB_PORT_G, DB_PORT_G }, { 0x08, 0x10, 0x08 },
-		{ { PALM_POWER, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_APP1, PALM_APP2, PALM_APP3 } }, 0, 2, 3000, PALM_GREY },
+		{ { PALM_POWER, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_APP1, PALM_APP2, PALM_APP3 } }, 0, 3840, PALM_GREY },
 	[PALM_IIIC] = { "iiic", "Palm IIIc", 8 << 20, 0x10c00000, 2 << 20, 0x8000, DB_EZ, { DB_PORT_C, DB_PORT_C, DB_PORT_C }, { 0x01, 0x02, 0x04 },
-		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0x09, 2, 2300, PALM_SED1375 },
+		{ { PALM_APP1, PALM_APP2, PALM_APP3, PALM_APP4 }, { PALM_UP, PALM_DOWN }, { PALM_POWER } }, 0x09, 3840, PALM_SED1375 },
 	// (The first DragonBall's have their buttons straight on port D's pins, and a converter with no channels: port F's pins
 	// put across the screen what it is to measure)
-	[PALM_III] = { "iii", "Palm III", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
-	[PALM_PRO] = { "professional", "PalmPilot Professional", 1 << 20, 0x10c00000, 1 << 20, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
-	[PALM_PERSONAL] = { "personal", "PalmPilot Personal", 512 << 10, 0x10c00000, 1 << 20, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
-	[PALM_PILOT] = { "pilot", "Pilot 1000 and 5000", 512 << 10, 0x10c00000, 512 << 10, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 0xff, 200, PALM_GREY },
+	[PALM_III] = { "iii", "Palm III", 2 << 20, 0x10c00000, 2 << 20, 0x8000, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 240, PALM_GREY },
+	[PALM_PRO] = { "professional", "PalmPilot Professional", 1 << 20, 0x10c00000, 1 << 20, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 240, PALM_GREY },
+	[PALM_PERSONAL] = { "personal", "PalmPilot Personal", 512 << 10, 0x10c00000, 1 << 20, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 240, PALM_GREY },
+	[PALM_PILOT] = { "pilot", "Pilot 1000 and 5000", 512 << 10, 0x10c00000, 512 << 10, 0, DB_FIRST, { 0 }, { 0 }, { { 0 } }, 0, 240, PALM_GREY },
 };
 
 const struct PalmRom palmRoms[PALM_ROMS] = {
@@ -269,14 +269,12 @@ static struct Touched touched(const struct Palm* palm) {
 
 // The touch chip's twelve-bit answers
 static uint16_t touchValue(const struct Palm* palm, unsigned channel) {
-	if (channel == palmModels[palm->model].battery) {
-		return palmModels[palm->model].charge;
-	}
 	struct Touched const at = touched(palm);
 	switch (channel) {
 	case 1: return palm->m.input.pen ? (uint16_t) (at.down > 255 ? 4095 : at.down << 4 | 8) : 0;
 	case 5: return palm->m.input.pen ? (uint16_t) (at.across > 255 ? 4095 : at.across << 4 | 8) : 0;
-	case 6: return 0;
+	case 2: return palmModels[palm->model].charge;
+	case 6: return 0;   // what it stands in: nothing
 	default: return 2048;
 	}
 }
