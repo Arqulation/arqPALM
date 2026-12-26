@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
 			free(data);
 			fclose(f);
 		}
-		printf("game: %d databases, program %d, refused %d\n", files.count, files.program, some ? t3Install(t3, &files, 0) : -2);
+		printf("game: %d databases, program %d, refused %d\n", files.count, files.program, some ? getenv("LOAD") ? t3Start(t3, &files) : t3Install(t3, &files, getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0) : -2);
 	}
 	calledAt = getenv("CALLED") ? (uint32_t) strtoul(getenv("CALLED"), NULL, 16) : 0;
 	const char* input = getenv("INPUT");

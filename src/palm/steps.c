@@ -12,7 +12,7 @@ enum {
 	DmSetDatabaseInfo = 0xa047, DmOpenDatabase = 0xa049, DmCloseDatabase = 0xa04a, DmSetRecordInfo = 0xa051, DmNewRecord = 0xa055,
 	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmFindResource = 0xa065, DmRemoveResource = 0xa06d, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysReset = 0xa08c, SysUIAppSwitch = 0xa0a7,
 	DlkGetSyncInfo = 0xa2a9, PrefOpenPreferenceDBV10 = 0xa22b, PrefOpenPreferenceDB = 0xa2e0,
-	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, TimHandleInterrupt = 0xa0fb, PenCalibrate = 0xa271,
+	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, TimHandleInterrupt = 0xa0fb, PenCalibrate = 0xa271, PrefSetAppPreferences = 0xa2d4,
 };
 
 static void half(uint8_t* p, uint32_t v) {
@@ -43,7 +43,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 #define CALL_(number, kinds, ...) call(l, number, kinds, (const uint32_t[]) { __VA_ARGS__ })
 
 enum Step {
-	START, SET_CLOCK, KEEP_DATE, CALIBRATE, USER, USER_KNOWN, USER_OPENED, USER_FOUND, USER_REMOVED, USER_MADE, USER_LOCKED, USER_UNLOCKED, USER_RELEASED, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
+	START, SET_CLOCK, KEEP_DATE, CALIBRATE, INTRODUCED, USER, USER_KNOWN, USER_OPENED, USER_FOUND, USER_REMOVED, USER_MADE, USER_LOCKED, USER_UNLOCKED, USER_RELEASED, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
 	ITEM_SET, CLOSED, ALL, LAUNCHER, STARTED, OVER,
 };
 
@@ -61,6 +61,7 @@ static bool copyIn(struct PalmLoader* l, uint32_t to, const struct PalmItem* ite
 // The system's record of its user, in its preferences: a version, when it last met a desktop, and at the end the lengths
 // of the name and of what was said then, and both. The first system's is shorter; an ARM one's
 // has its numbers the other way round, and a gap after the version
+enum { INTRODUCTION = 0x73657470 /* setp, Palm OS 5's program for it */ };
 enum { USER_TYPE = 0x70737973 /* psys */, USER_ID = 4 };
 static struct PalmItem userRecord(const struct PalmLoader* l) {
 	static const uint8_t old[30] = { [21] = 5, [23] = 1, [24] = 'P', 'a', 'l', 'm' };
@@ -96,18 +97,28 @@ void palmLoaderNext(struct PalmLoader* l) {
 			CALL_(TimHandleInterrupt, "b", 1);
 			return;
 		case CALIBRATE:
-			if (l->calibrated) {
-				l->step = USER;
-				break;
-			}
 			// The digitiser set up, or the system asks for that before anything else: two touched points and where they were
 			// meant to be, the same ones, chosen to leave the numbers the system has (palm.c) as they are
+			if (l->pen) {
+				for (int i = 0; i < 8; i++) {
+					half(w + NUMBERS + i * 2, l->pen[i]);
+				}
+				l->step = INTRODUCED;
+				CALL_(PenCalibrate, "llll", l->at + NUMBERS, l->at + NUMBERS + 4, l->at + NUMBERS + 8, l->at + NUMBERS + 12);
+				return;
+			}
 			half(w + NUMBERS, 0);
 			half(w + NUMBERS + 2, 0);
 			half(w + NUMBERS + 4, 185);
 			half(w + NUMBERS + 6, 252);
 			l->step = FIND;
 			CALL_(PenCalibrate, "llll", l->at + NUMBERS, l->at + NUMBERS + 4, l->at + NUMBERS, l->at + NUMBERS + 4);
+			return;
+		case INTRODUCED:
+			// How far its introduction has come: to the end
+			memcpy(w + NUMBERS, (const uint8_t[]) { 1, 1, 0, 0, 4, 1, 0, 4 }, 8);
+			l->step = FIND;
+			CALL_(PrefSetAppPreferences, "lwwlwb", INTRODUCTION, 1, 1, l->at + NUMBERS, 8, 0);
 			return;
 		case USER:
 			// Whose Palm it is: the desktop's HotSync gives it that name before a first program is put in, so programs count on

@@ -23,7 +23,8 @@ struct PalmLoader {
 	uint32_t time;        // for its clock, or 0
 	bool first;           // the first system, whose record of its user is shorter
 	bool arm;             // Palm OS 5
-	bool calibrated;      // the digitiser needs nothing
+	// What the digitiser says at two points, and where they are, each x and y; NULL for the older machines'
+	const uint16_t* pen;
 	const struct PalmFiles* files;
 	uint32_t ids[PALM_FILES_MOST];
 	int step, file, failed;

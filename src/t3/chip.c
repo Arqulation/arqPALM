@@ -303,8 +303,15 @@ static void serialWrite(struct T3* t3, uint32_t r, uint32_t value) {
 	serialInterrupts(t3);
 }
 
-// The two-wire bus, a byte at a time. The power chip, a TPS65010 by its address, only keeps its registers
-enum { WIRE_POWER = 0x48 };
+// The two-wire bus, a byte at a time. The power chip, a TPS65010 by its address, only keeps its registers,
+// but for its own four pins: those that are inputs say what they see, and that is nothing pressed (the power button is
+// on the first, high when held)
+enum { WIRE_POWER = 0x48, POWER_PINS = 0x10 };
+static uint8_t powerRead(const struct T3Wire* w, unsigned at) {
+	uint8_t const v = w->power[at];
+	return at == POWER_PINS ? v & (0xf0 | v >> 4) : v;
+}
+
 static void wireByte(struct T3* t3) {
 	struct T3Wire* const w = &t3->chip.wire;
 	uint32_t const c = w->control;
@@ -320,7 +327,7 @@ static void wireByte(struct T3* t3) {
 	} else if (w->address >> 1 != WIRE_POWER) {
 		w->status |= w->address & 1 ? 0x80 : 0x442;
 	} else if (w->address & 1) {
-		w->data = w->power[w->at++ & 31];
+		w->data = powerRead(w, w->at++ & 31);
 		w->status |= 0x80 | (c >> 1 & 2);
 	} else {
 		if (w->named) {

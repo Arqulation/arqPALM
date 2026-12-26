@@ -545,6 +545,18 @@ bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
 	return true;
 }
 
+void t3Button(struct T3* t3) {
+	uint32_t const rtc = t3->chip.rtc;
+	uint8_t power[sizeof(t3->chip.wire.power)];
+	memcpy(power, t3->chip.wire.power, sizeof(power));
+	t3Reset(t3);
+	t3->chip.rtc = rtc;
+	// The power chip isn't on the button
+	memcpy(t3->chip.wire.power, power, sizeof(power));
+	// (its pin for that was pulled, says the chip)
+	t3->chip.resetStatus = 8;
+}
+
 void t3Run(struct T3* t3, uint32_t ticks) {
 	while (ticks) {
 		uint32_t slice = t3NextEvent(t3);

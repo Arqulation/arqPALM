@@ -119,13 +119,16 @@ static void hooked(struct T3* t3, bool first) {
 	t3->cpu.cpsr = (t3->cpu.cpsr & ~0x20u) | (routine & 1) << 5;
 }
 
-int t3Install(struct T3* t3, const struct PalmFiles* files, uint32_t time) {
+// One start of the system with the hook in its way
+static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, bool start) {
+	// Its pen read at two of the targets of its own calibration, by the numbers it starts with
+	static const uint16_t pen[8] = { 9, 11, 146, 140, 14, 14, 146, 146 };
 	struct T3Install in;
 	memset(&in, 0, sizeof(in));
 	in.l.files = files;
-	in.l.start = true;
+	in.l.start = start;
 	in.l.time = time;
-	in.l.calibrated = true;
+	in.l.pen = pen;
 	in.l.arm = true;
 	in.l.ram = t3->ram;
 	in.l.ramSize = T3_RAM_SIZE;
@@ -135,7 +138,7 @@ int t3Install(struct T3* t3, const struct PalmFiles* files, uint32_t time) {
 	t3->hookAt = ROM_AT + EVT_ROUTINE;
 	t3->hook = hooked;
 	unsigned done = 0;
-	for (int frame = 0; frame < LONGEST && t3->hook; ++frame) {
+	for (int frame = 0; frame < LONGEST && t3->hook && !palmLoaderOver(&in.l); ++frame) {
 		if (in.l.calls != done) {
 			done = in.l.calls;
 			frame = 0;
@@ -143,10 +146,22 @@ int t3Install(struct T3* t3, const struct PalmFiles* files, uint32_t time) {
 		t3Run(t3, T3_CLOCK / 60);
 		t3->chip.soundCount = 0;
 	}
-	bool const over = !t3->hook && !in.failed;
 	if (t3->hook) {
 		hookOff(t3);
 	}
 	t3->install = NULL;
-	return over ? in.l.failed : -1;
+	return palmLoaderOver(&in.l) && !in.failed ? in.l.failed : -1;
+}
+
+int t3Start(struct T3* t3, const struct PalmFiles* files) { return pass(t3, files, 0, true); }
+
+int t3Install(struct T3* t3, const struct PalmFiles* files, uint32_t time) {
+	// A new one goes through its introduction first, and after a reset it isn't new any more
+	int const refused = pass(t3, files, time, false);
+	if (refused < 0) {
+		return refused;
+	}
+	t3Button(t3);
+	int const again = pass(t3, files, 0, true);
+	return again < 0 ? again : refused;
 }

@@ -136,6 +136,8 @@ struct T3 {
 struct T3* t3Create(const uint8_t* rom, size_t size);
 void t3Destroy(struct T3*);
 void t3Reset(struct T3*);
+// The button on its back: the chip starts anew, with the memory and the time as they are
+void t3Button(struct T3*);
 // Runs for so many ticks of the 3.6864 MHz clock
 void t3Run(struct T3*, uint32_t ticks);
 void t3Draw(struct T3*);
@@ -146,6 +148,8 @@ bool t3LoadState(struct T3*, const uint8_t* in, size_t size);
 // install.c: a game's databases put in, and it started; how many things were refused, -1 when no program asked for an event
 struct PalmFiles;
 int t3Install(struct T3*, const struct PalmFiles* files, uint32_t time);
+// The game of a system that has it already
+int t3Start(struct T3*, const struct PalmFiles* files);
 
 // cpu.c
 void t3CpuReset(struct T3*);
