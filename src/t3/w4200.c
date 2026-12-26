@@ -25,7 +25,8 @@ enum {
 	CHIP = 0x000, MEMORY_STATUS = 0x1b8,
 	// The ring of commands: 8 bytes times two to the power of its low bits, and how far each side is, in words
 	RING_CONTROL = 0x210, RING_AT = 0x214, RING_READ = 0x21c, RING_WRITTEN = 0x220,
-	DRAW_CONTROL = 0x106c, DRAW_MASK = 0x123c, SOURCE_AT = 0x11ac, SOURCE_PITCH = 0x11b0,
+	DRAW_CONTROL = 0x106c, BITS_FRONT = 0x1240, BITS_BACK = 0x1244,
+	COVER_FROM = 0x1058, COVER_AT = 0x1060, COVER_PITCH = 0x1064, DRAW_MASK = 0x123c, SOURCE_AT = 0x11ac, SOURCE_PITCH = 0x11b0,
 	CONVERTER_INPUT = 0xd08, CONVERTER_START = 0xd0c, CONVERTER_COUNT = 0xd10, CONVERTER_SAMPLES = 0xd14,
 	TARGET_AT = 0x1004, TARGET_PITCH = 0x1008, BRUSH_COLOUR = 0x107c, CLIP_FIRST = 0x11bc, CLIP_END = 0x11c0,
 	SCREEN_CONTROL = 0x414, SCREEN_SIZE = 0x420, SCREEN_TOP = 0x428, SCREEN_STATUS = 0x54c, IN_BLANK = 0x400, SCREEN_AT = 0x418, SCREEN_PITCH = 0x41c, SCREEN_LOCK = 0x4d8,
@@ -70,6 +71,10 @@ static void convert(struct W4200* g) {
 
 static void setRegister(struct T3* t3, uint32_t number, uint32_t value);
 
+// What a picture's dots are (DRAW_CONTROL): one bit each for two colours, or with those that are 0 left out, colours, or how much
+// of another picture to see
+enum { PICTURE_BITS = 0, PICTURE_BITS_CLEAR = 1, PICTURE_COLOURS = 11, PICTURE_COVER = 13 };
+
 // Every raster operation is a table of what comes out for each of the eight mixes of brush, source and what was there
 static uint16_t mix(unsigned operation, uint16_t brush, uint16_t source, uint16_t there) {
 	uint16_t out = 0;
@@ -81,8 +86,8 @@ static uint16_t mix(unsigned operation, uint16_t brush, uint16_t source, uint16_
 	return out;
 }
 
-// One line of a picture, from its source when there is one. A dot that has the colour of what is clear is left out
-static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, bool clear, uint16_t clearColour) {
+// One line of a picture, from its source when there is one.
+static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, const bool* clear) {
 	struct W4200* const g = &t3->w4200;
 	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), at = *reg(g, TARGET_AT) & 0xfffffe, pitch = *reg(g, TARGET_PITCH) & 0x3fff;
 	uint16_t const brush = (uint16_t) *reg(g, BRUSH_COLOUR), mask = (uint16_t) *reg(g, DRAW_MASK);
@@ -91,7 +96,7 @@ static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* sou
 		return;
 	}
 	for (int i = 0; i < width; ++i) {
-		if (x + i < (int) (first & 0x3fff) || x + i >= (int) (end & 0x3fff) || (clear && source[i] == clearColour)) {
+		if (x + i < (int) (first & 0x3fff) || x + i >= (int) (end & 0x3fff) || (clear && clear[i])) {
 			continue;
 		}
 		uint8_t* const p = w4200Memory(t3, at + ((uint32_t) y * pitch + (uint32_t) (x + i)) * 2);
@@ -104,6 +109,15 @@ static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* sou
 	}
 }
 
+static uint16_t blend(uint16_t over, uint16_t under, unsigned cover) {
+	unsigned out = 0;
+	for (unsigned at = 0; at < 16; at += at ? 6 : 5) {   // blue, green, red
+		unsigned const most = at == 5 ? 63 : 31;
+		out |= (((over >> at & most) * cover + (under >> at & most) * (15 - cover) + 7) / 15) << at;
+	}
+	return (uint16_t) out;
+}
+
 // Copies a part of a picture, from the side that keeps what is still to be copied
 static void copy(struct T3* t3, uint32_t from, uint32_t to, uint32_t size, bool clear, uint16_t clearColour) {
 	struct W4200* const g = &t3->w4200;
@@ -112,30 +126,76 @@ static void copy(struct T3* t3, uint32_t from, uint32_t to, uint32_t size, bool 
 	uint32_t const fromX = from >> 16 & 0x3fff, fromY = from & 0x3fff;
 	bool const upwards = at == (*reg(g, TARGET_AT) & 0xfffffe) && y > (int) fromY;
 	static uint16_t line[0x1000];
+	static bool out[0x1000];
 	for (int i = 0; i < height; ++i) {
 		int const row = upwards ? height - 1 - i : i;
 		for (int j = 0; j < width; ++j) {
 			const uint8_t* const p = w4200Memory(t3, at + ((fromY + (uint32_t) row) * pitch + fromX + (uint32_t) j) * 2);
 			line[j] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+			out[j] = line[j] == clearColour;
 		}
-		drawLine(t3, x, y + row, width, line, clear, clearColour);
+		drawLine(t3, x, y + row, width, line, clear ? out : NULL);
+	}
+}
+
+// A picture that comes with the command
+static void picture(struct T3* t3, const uint32_t* words, uint32_t count) {
+	struct W4200* const g = &t3->w4200;
+	int const width = (int) (words[1] & 0xfff), height = (int) (words[1] >> 16 & 0xfff), x = (int16_t) words[0], y = (int16_t) (words[0] >> 16);
+	const uint8_t* const data = (const uint8_t*) (words + 2);
+	uint32_t const size = (count - 2) * 4;
+	unsigned const kind = *reg(g, DRAW_CONTROL) >> 12 & 15;
+	static uint16_t line[0x1000];
+	static bool clear[0x1000];
+	uint32_t const step = kind == PICTURE_BITS || kind == PICTURE_BITS_CLEAR ? (uint32_t) (width + 31) / 32 * 4 : kind == PICTURE_COLOURS ? (uint32_t) (width + 1) / 2 * 4 : 0;
+	if (count < 2 || (!step && kind != PICTURE_COVER)) {
+		say(t3, "unknown picture", kind, words[1]);
+		return;
+	}
+	for (int row = 0; row < height; ++row) {
+		if (kind == PICTURE_COVER) {
+			// How much of each dot another picture covers, in 15ths; its rows follow each other without a gap
+			uint32_t const first = (uint32_t) row * (uint32_t) width;
+			if ((first + (uint32_t) width + 1) / 2 > size) {
+				return;
+			}
+			uint32_t const from = *reg(g, COVER_FROM), pitch = *reg(g, COVER_PITCH) & 0x3fff;
+			for (int i = 0; i < width; ++i) {
+				unsigned const cover = data[(first + (uint32_t) i) / 2] >> ((first + (uint32_t) i) & 1) * 4 & 15;
+				const uint8_t* const over = w4200Memory(t3, (*reg(g, COVER_AT) & 0xfffffe) + (((from >> 16) + (uint32_t) row) * pitch + (from & 0xffff) + (uint32_t) i) * 2);
+				const uint8_t* const under = w4200Memory(t3, (*reg(g, TARGET_AT) & 0xfffffe) + ((uint32_t) (y + row) * (*reg(g, TARGET_PITCH) & 0x3fff) + (uint32_t) (x + i)) * 2);
+				line[i] = over && under ? blend((uint16_t) (over[0] | over[1] << 8), (uint16_t) (under[0] | under[1] << 8), cover) : 0;
+			}
+			drawLine(t3, x, y + row, width, line, NULL);
+			continue;
+		}
+		const uint8_t* const from = data + (uint32_t) row * step;
+		if (((uint32_t) row + 1) * step > size) {
+			return;
+		}
+		if (kind == PICTURE_COLOURS) {
+			memcpy(line, from, (size_t) width * 2);
+			drawLine(t3, x, y + row, width, line, NULL);
+			continue;
+		}
+		for (int i = 0; i < width; ++i) {
+			bool const set = from[i >> 3] << (i & 7) & 0x80;
+			line[i] = (uint16_t) *reg(g, set ? BITS_FRONT : BITS_BACK);
+			clear[i] = !set;
+		}
+		drawLine(t3, x, y + row, width, line, kind == PICTURE_BITS_CLEAR ? clear : NULL);
 	}
 }
 
 static void command(struct T3* t3, unsigned number, const uint32_t* words, uint32_t count) {
 	switch (number) {
-	case 0x19: {   // a picture that comes with the command
-		int const width = (int) (words[1] & 0xfff), height = (int) (words[1] >> 16 & 0xfff);
-		uint32_t const step = ((uint32_t) width + 1) / 2;
-		for (int y = 0; y < height && 2 + ((uint32_t) y + 1) * step <= count; ++y) {
-			drawLine(t3, (int16_t) words[0], (int16_t) (words[0] >> 16) + y, width, (const uint16_t*) (words + 2 + (uint32_t) y * step), false, 0);
-		}
+	case 0x19:
+		picture(t3, words, count);
 		break;
-	}
 	case 0x1a:
 		for (uint32_t i = 0; i + 1 < count; i += 2) {
 			for (uint32_t y = 0; y < (words[i + 1] & 0xfff); ++y) {
-				drawLine(t3, (int16_t) (words[i] >> 16), (int16_t) words[i] + (int) y, (int) (words[i + 1] >> 16 & 0xfff), NULL, false, 0);
+				drawLine(t3, (int16_t) (words[i] >> 16), (int16_t) words[i] + (int) y, (int) (words[i + 1] >> 16 & 0xfff), NULL, NULL);
 			}
 		}
 		break;

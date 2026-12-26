@@ -19,6 +19,7 @@
 #include <time.h>
 
 static long logs;
+static bool everything;   // also what was the same the last time
 static uint64_t logFrom;
 static uint32_t seen[4096][3];
 
@@ -67,7 +68,7 @@ static void say(struct T3* t3, const char* what, uint32_t address, uint32_t valu
 	}
 	uint32_t const pc = t3->cpu.r[15];
 	uint32_t* const s = seen[(address * 31 + pc * 7 + (uint8_t) *what) >> 2 & 4095];
-	if (t3->instructions < logFrom || logs <= 0 || (s[0] == address && s[1] == pc && s[2] == (uint8_t) *what)) {
+	if (t3->instructions < logFrom || logs <= 0 || (!everything && s[0] == address && s[1] == pc && s[2] == (uint8_t) *what)) {
 		return;
 	}
 	s[0] = address;
@@ -89,6 +90,7 @@ int main(int argc, char** argv) {
 	fclose(f);
 	struct T3* const t3 = t3Create(rom, romSize);
 	only = getenv("ONLY");
+	everything = getenv("EVERYTHING") != NULL;
 	logs = getenv("LOG") ? atol(getenv("LOG")) : 0;
 	logFrom = getenv("LOGFROM") ? strtoull(getenv("LOGFROM"), NULL, 0) : 0;
 	t3->log = logs || only ? say : NULL;

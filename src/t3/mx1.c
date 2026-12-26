@@ -268,6 +268,9 @@ enum { PEN_SOURCE = 46, PEN_LIFT_SOURCE = 5, PEN_ZERO = 32 << 7 };
 
 static void penLines(struct T3* t3) {
 	struct Mx1* const m = &t3->mx1;
+	if (!m->pen.down && (m->pen.control & PEN_SAMPLING)) {   // it says so for as long as the pen is up
+		m->pen.status |= PEN_LIFTED;
+	}
 	source(t3, PEN_SOURCE, m->pen.down && (m->pen.enabled & PEN_WANTED));
 	source(t3, PEN_LIFT_SOURCE, (m->pen.status & PEN_LIFTED) && (m->pen.enabled & PEN_LIFT_WANTED));
 }
@@ -277,8 +280,6 @@ void mx1Pen(struct T3* t3, bool down, int x, int y) {
 	if (down) {
 		m->pen.x = (uint16_t) (40 + x * 430 / T3_HEIGHT);
 		m->pen.y = (uint16_t) (40 + y * 430 / T3_WIDTH);
-	} else if (m->pen.down && (m->pen.control & PEN_SAMPLING)) {
-		m->pen.status |= PEN_LIFTED;
 	}
 	m->pen.down = down;
 	penLines(t3);
