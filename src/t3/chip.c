@@ -202,6 +202,7 @@ static void dmaStart(struct T3* t3, int channel) {
 				return;
 			}
 			*to = *from;
+			t3->touched[(to - t3->ram) >> 12] = 0xff;
 			if (t3->codePages && t3->codePages[(to - t3->ram) >> 12]) {
 				t3JitWrote(t3, (uint32_t) (to - t3->ram), 1);
 			}

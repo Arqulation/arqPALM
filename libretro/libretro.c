@@ -554,6 +554,7 @@ static bool readKeep(void) {
 		arqLoadError(environ_cb, logger, "arqPALM", "the Palm didn't start from its saved memory, which is kept as .ram.bad: it starts anew");
 		if (t3) {
 			memset(t3->ram, 0, T3_RAM_SIZE);
+			t3ForgetPlaces(t3);
 			t3Reset(t3);
 		} else {
 			palmPower(&palm);
@@ -687,10 +688,15 @@ bool retro_serialize(void* data, size_t size) {
 	}
 	// Run-ahead's states (and preemptive frames') are only for this core as it runs, and made every frame
 	enum retro_savestate_context context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	bool const quick = environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
 	if (t3) {
-		t3SaveState(t3, data);
+		if (quick) {
+			t3SaveQuick(t3, data);
+		} else {
+			t3SaveState(t3, data);
+		}
 		memcpy((uint8_t*) data + t3StateSize(), t3Heard, sizeof(t3Heard));
-	} else if (environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE) {
+	} else if (quick) {
 		palmSaveQuick(&palm, data);
 	} else {
 		palmSaveState(&palm, data);

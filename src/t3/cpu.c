@@ -60,6 +60,30 @@ static void useDomains(struct T3* t3) {
 	t3->pages->checked = 0;
 }
 
+void t3ForgetAllWrites(struct T3* t3) {
+	for (int s = 0; s < T3_PAGE_SETS; ++s) {
+		struct T3Pages* const set = &t3->pageSets[s];
+		struct T3Page* const pages = &set->page[0][0][0];
+		if (set->takenCount > T3_TAKEN) {
+			for (int p = 0; p < 2; ++p) {
+				for (int i = 0; i < T3_TLB; ++i) {
+					set->page[p][1][i].tag = NO_PAGE;
+				}
+			}
+			continue;
+		}
+		unsigned kept = 0;
+		for (unsigned i = 0; i < set->takenCount; ++i) {
+			if (set->taken[i] / T3_TLB & 1) {
+				pages[set->taken[i]].tag = NO_PAGE;
+			} else {
+				set->taken[kept++] = set->taken[i];
+			}
+		}
+		set->takenCount = kept;
+	}
+}
+
 void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
 	for (int p = 0; p < 2 * T3_PAGE_SETS; ++p) {
 		for (int i = 0; i < T3_TLB; ++i) {
@@ -194,6 +218,9 @@ static void keepPage(struct T3* t3, uint32_t address, bool write, bool privilege
 	if (!host || (write && watched(t3, host))) {
 		return;
 	}
+	if (write) {
+		t3->touched[(host - t3->ram) >> 12] = 0xff;
+	}
 	uint32_t const page = address & ~(PAGE - 1u);
 	struct T3Pages* const set = t3->pages;
 	struct T3Page* const at = &set->page[privileged][write][page >> 12 & (T3_TLB - 1)];
@@ -266,6 +293,7 @@ static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int
 			return;
 		}
 		memcpy(host + (address & (PAGE - 1)), &value, size);
+		t3->touched[(host - t3->ram) >> 12] = 0xff;
 		if (watched(t3, host)) {
 			t3JitWrote(t3, (uint32_t) (host - t3->ram) + (address & (PAGE - 1)), (uint32_t) size);
 		}
@@ -309,6 +337,7 @@ uint32_t t3JitStore(struct T3* t3, uint32_t address, uint32_t value, uint32_t si
 		keepPage(t3, address, true, privileged(t3));
 	}
 	memcpy(host, &value, size);
+	t3->touched[(host - t3->ram) >> 12] = 0xff;
 	return 1;
 }
 
@@ -649,56 +678,6 @@ void t3Reset(struct T3* t3) {
 	t3->idle = t3->asleep = false;
 	t3ChipReset(t3);
 	t3CpuReset(t3);
-}
-
-// Everything that changes, field by field but for the RAM at the end: no host pointers
-static const char stateMark[8] = "arqT3 2";
-enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 };
-
-size_t t3StateSize(void) { return sizeof(stateMark) + STATE_REST + T3_RAM_SIZE; }
-
-static void statePart(uint8_t** at, void* part, size_t size, bool save) {
-	if (save) {
-		memcpy(*at, part, size);
-	} else {
-		memcpy(part, *at, size);
-	}
-	*at += size;
-}
-
-static void stateAll(struct T3* t3, uint8_t* at, bool save) {
-	statePart(&at, &t3->cpu, sizeof(t3->cpu), save);
-	statePart(&at, &t3->cp, sizeof(t3->cp), save);
-	statePart(&at, &t3->chip, sizeof(t3->chip), save);
-	statePart(&at, &t3->instructions, 8, save);
-	statePart(&at, &t3->left, 4, save);
-	statePart(&at, &t3->idle, 1, save);
-	statePart(&at, &t3->asleep, 1, save);
-	statePart(&at, t3->ram, T3_RAM_SIZE, save);
-}
-
-void t3SaveState(struct T3* t3, uint8_t* out) {
-	memcpy(out, stateMark, sizeof(stateMark));
-	stateAll(t3, out + sizeof(stateMark), true);
-}
-
-bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
-	if (size != t3StateSize() || memcmp(in, stateMark, sizeof(stateMark))) {
-		return false;
-	}
-	// Compiled code stays where the state has the same memory
-	const uint8_t* const ram = in + size - T3_RAM_SIZE;
-	for (uint32_t at = 0; t3->codePages && at < T3_RAM_SIZE; at += PAGE) {
-		if (t3->codePages[at / PAGE] && memcmp(t3->ram + at, ram + at, PAGE)) {
-			t3JitWrote(t3, at, PAGE);
-		}
-	}
-	stateAll(t3, (uint8_t*) in + sizeof(stateMark), false);
-	t3ForgetPages(t3);
-	for (int i = 0; i < T3_DECODED; ++i) {
-		t3->decoded[i].address = NO_PAGE;
-	}
-	return true;
 }
 
 void t3Button(struct T3* t3) {

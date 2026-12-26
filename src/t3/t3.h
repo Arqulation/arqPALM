@@ -109,7 +109,7 @@ struct T3Page {
 	uint8_t* host;
 };
 
-enum { T3_PAGE_SETS = 4, T3_TAKEN = 256 };
+enum { T3_PAGE_SETS = 4, T3_TAKEN = 256, T3_PLACES = 8 };
 struct T3Pages {
 	// [privileged][writing]
 	struct T3Page page[2][2][T3_TLB];
@@ -147,6 +147,11 @@ struct T3 {
 	// The recompiler (jit.h), and which pages of RAM it has code from; NULL without
 	struct T3Jit* jit;
 	uint8_t* codePages;
+	// For states taken again and again: for each page of RAM a bit for each of the last places one went, on when what the page
+	// has may not be there
+	uint8_t touched[T3_RAM_SIZE >> 12];
+	struct { const uint8_t* at; uint32_t mark; } places[T3_PLACES];
+	uint32_t marks;
 	// While a game is put in: told when the code at an address of the ROM is come to, or the one after it (install.c)
 	void (*hook)(struct T3*, bool first);
 	uint32_t hookAt;
@@ -163,8 +168,13 @@ void t3Button(struct T3*);
 // Runs for so many ticks of the 3.6864 MHz clock
 void t3Run(struct T3*, uint32_t ticks);
 void t3Draw(struct T3*);
+// state.c
 size_t t3StateSize(void);
-void t3SaveState(struct T3*, uint8_t* out);
+void t3SaveState(const struct T3*, uint8_t* out);
+// The same, but for memory that is at out since a state was last taken or put back there: only what changed is written. Such a
+// state is put back as quickly. The memory of the T3 may be changed only by it running, or t3ForgetPlaces called
+void t3SaveQuick(struct T3*, uint8_t* out);
+void t3ForgetPlaces(struct T3*);
 bool t3LoadState(struct T3*, const uint8_t* in, size_t size);
 
 // install.c: a game's databases put in, and it started; how many things were refused, -1 when no program asked for an event
@@ -190,6 +200,7 @@ void t3CpuRun(struct T3*, int32_t instructions);
 void t3ForgetPages(struct T3*);
 // A page of RAM, for writing
 void t3ForgetWrites(struct T3*, const uint8_t* host);
+void t3ForgetAllWrites(struct T3*);
 void t3Refetch(struct T3*);
 bool t3Translate(struct T3*, uint32_t address, bool write, bool privileged, uint32_t* physical, uint32_t* status);
 uint8_t* t3Memory(struct T3*, uint32_t physical, bool write);

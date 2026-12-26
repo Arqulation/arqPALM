@@ -98,6 +98,7 @@ static void hookOff(struct T3* t3) {
 	memcpy(t3->rom + EVT_ROUTINE, t3->install->was, 4);
 	t3JitFlush(t3);
 	t3->hook = NULL;
+	t3ForgetPlaces(t3);
 }
 
 static void hooked(struct T3* t3, bool first) {

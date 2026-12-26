@@ -35,6 +35,7 @@ bool t3KeepRead(struct T3* t3, const uint8_t* data, size_t size, uint64_t now) {
 		rtc |= (uint32_t) kept.clock[i] << i * 8;
 	}
 	t3->chip.rtc = rtc + (uint32_t) ago;
+	t3ForgetPlaces(t3);
 	t3Button(t3);
 	return true;
 }
