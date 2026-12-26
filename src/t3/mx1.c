@@ -4,6 +4,8 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "t3.h"
 
+#include "jit.h"
+
 #include <string.h>
 
 // The units of Motorola's MC9328MX1 that the Zodiac's system uses. Its interrupt controller has 64 sources, which here end in the
@@ -11,7 +13,7 @@
 
 enum {
 	INT_PORT_A = 11, INT_PORT_B = 12, INT_PORT_C = 13, INT_LCD = 14, INT_RTC = 17, INT_RTC_SAMPLE = 18, INT_TIMER2 = 58, INT_TIMER1 = 59,
-	INT_PORT_D = 62,
+	INT_PORT_D = 62, INT_DMA = 61,
 };
 enum { LINE_NORMAL = 1, LINE_FAST = 2 };
 enum { RTC_STOPWATCH = 1, RTC_MINUTE = 2, RTC_ALARM = 4, RTC_DAY = 8, RTC_SECOND = 16, RTC_HOUR = 32, RTC_TWICE = 128 };
@@ -131,6 +133,125 @@ static uint32_t timerRate(const struct Mx1* m, const struct Mx1Timer* t) {
 	}
 }
 
+// Its DMA channels. One that asks at once has its memory moved as it starts; the one that feeds the sound port goes with it
+enum { DMA_FROM, DMA_TO, DMA_COUNT, DMA_CONTROL, DMA_REQUEST, DMA_DONE = 7 };
+enum { DMA_ENABLED = 1, DMA_REPEATS = 4, DMA_ASKED = 8, SOUND_REQUEST = 16, SOUND_PORT = 0x218000, SOUND_ON = 0x300 };
+
+static void dmaLine(struct T3* t3) { source(t3, INT_DMA, t3->mx1.dma.status & ~t3->mx1.dma.mask & 0x7ff); }
+
+static void dmaEnds(struct T3* t3, int number) {
+	struct Mx1* const m = &t3->mx1;
+	uint32_t* const r = m->dma.channel[number].registers;
+	m->dma.channel[number].done = 0;
+	m->dma.channel[number].from = r[DMA_FROM];
+	m->dma.channel[number].to = r[DMA_TO];
+	if (!(r[DMA_CONTROL] & DMA_REPEATS)) {
+		r[DMA_CONTROL] &= ~(uint32_t) DMA_ENABLED;
+	}
+	m->dma.status |= 1u << number;
+	dmaLine(t3);
+}
+
+static void dmaStarts(struct T3* t3, int number) {
+	struct Mx1* const m = &t3->mx1;
+	const uint32_t* const r = m->dma.channel[number].registers;
+	uint32_t const count = r[DMA_COUNT] & 0xffffff;
+	m->dma.channel[number].from = r[DMA_FROM];
+	m->dma.channel[number].to = r[DMA_TO];
+	m->dma.channel[number].done = 0;
+	if (r[DMA_CONTROL] & DMA_ASKED) {
+		return;
+	}
+	if (r[DMA_CONTROL] & 0x3e00) {
+		say(t3, "dma of a kind not known", r[DMA_FROM], r[DMA_CONTROL]);
+	}
+	for (uint32_t i = 0; i < count; ++i) {
+		const uint8_t* const from = mx1Memory(t3, r[DMA_FROM] + i, false);
+		uint8_t* const to = mx1Memory(t3, r[DMA_TO] + i, true);
+		if (from && to) {
+			*to = *from;
+			uint32_t const page = (uint32_t) (to - t3->ram) >> 12;
+			t3->touched[page] = 0xff;
+			if (t3->codePages && t3->codePages[page]) {
+				t3JitWrote(t3, (uint32_t) (to - t3->ram), 1);
+			}
+		}
+	}
+	dmaEnds(t3, number);
+}
+
+static int soundChannel(const struct Mx1* m) {
+	for (int i = 0; i < 11; ++i) {
+		const uint32_t* const r = m->dma.channel[i].registers;
+		if ((r[DMA_CONTROL] & (DMA_ENABLED | DMA_ASKED)) == (DMA_ENABLED | DMA_ASKED) && r[DMA_REQUEST] == SOUND_REQUEST && r[DMA_TO] == SOUND_PORT) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+uint32_t mx1SoundRate(const struct T3* t3) {
+	const struct Mx1* const m = &t3->mx1;
+	const uint32_t* const port = m->plain[SOUND_PORT >> 12 & 63];
+	uint32_t const clock = port[0x14 / 4];
+	static const uint8_t bits[4] = { 8, 10, 12, 16 };
+	uint32_t const by = ((m->clocks[8] >> 16 & 0x7f) + 1) * 4 * (clock & 0x8000 ? 8 : 1) * ((clock & 0xff) + 1) * ((clock >> 8 & 31) + 1) * bits[clock >> 13 & 3];
+	return (port[0x08 / 4] & SOUND_ON) == SOUND_ON ? loopRate(m->clocks[3]) / by : 0;
+}
+
+static void soundRun(struct T3* t3, uint32_t ticks) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const rate = mx1SoundRate(t3);
+	c->soundPart = rate && c->soundPart < T3_CLOCK ? c->soundPart : 0;
+	uint64_t part = c->soundPart + (uint64_t) ticks * rate;
+	for (; part >= T3_CLOCK; part -= T3_CLOCK) {
+		int const number = soundChannel(&t3->mx1);
+		uint32_t pair = 0;
+		if (number >= 0) {
+			const uint8_t* const from = mx1Memory(t3, (t3->mx1.dma.channel[number].from + t3->mx1.dma.channel[number].done) & ~3u, false);
+			if (from) {
+				memcpy(&pair, from, 4);
+			}
+			t3->mx1.dma.channel[number].done += 4;
+			if (t3->mx1.dma.channel[number].done >= (t3->mx1.dma.channel[number].registers[DMA_COUNT] & 0xffffff)) {
+				dmaEnds(t3, number);
+			}
+		}
+		if (c->soundCount < T3_SOUND) {
+			c->sound[c->soundCount++] = pair;
+		}
+	}
+	c->soundPart = (uint32_t) part;
+}
+
+static uint32_t* dmaRegister(struct Mx1* m, uint32_t offset) {
+	uint32_t const number = (offset - 0x80) >> 6;
+	return offset < 0x80 ? offset < 0x0c ? &m->dma.control + (offset >> 2) : &m->dma.others[(offset - 0x0c) >> 2] : number < 11 ? &m->dma.channel[number].registers[offset >> 2 & 15] : &m->dma.others[28];
+}
+
+static uint32_t readDma(struct Mx1* m, uint32_t offset) {
+	uint32_t const number = (offset - 0x80) >> 6;
+	return offset >= 0x80 && number < 11 && (offset >> 2 & 15) == DMA_DONE ? m->dma.channel[number].done : *dmaRegister(m, offset);
+}
+
+static void writeDma(struct T3* t3, uint32_t offset, uint32_t value) {
+	struct Mx1* const m = &t3->mx1;
+	uint32_t const number = (offset - 0x80) >> 6;
+	uint32_t* const at = dmaRegister(m, offset);
+	uint32_t const was = *at;
+	if (offset == 0 && (value & 2)) {
+		memset(&m->dma, 0, sizeof(m->dma));
+	} else if (offset == 0x04) {
+		*at &= ~value;
+	} else {
+		*at = value;
+	}
+	if (offset >= 0x80 && number < 11 && (offset >> 2 & 15) == DMA_CONTROL && (value & ~was & DMA_ENABLED)) {
+		dmaStarts(t3, (int) number);
+	}
+	dmaLine(t3);
+}
+
 uint32_t mx1NextEvent(const struct T3* t3) {
 	const struct Mx1* const m = &t3->mx1;
 	uint32_t next = T3_CLOCK / 512 - m->samplePart;
@@ -143,6 +264,9 @@ uint32_t mx1NextEvent(const struct T3* t3) {
 				next = (uint32_t) wait;
 			}
 		}
+	}
+	if (soundChannel(m) >= 0 && next > 512) {   // sound's end is seen soon after it
+		next = 512;
 	}
 	return next ? next : 1;
 }
@@ -174,6 +298,7 @@ void mx1Run(struct T3* t3, uint32_t ticks) {
 	timerRun(t3, 0, ticks);
 	timerRun(t3, 1, ticks);
 	w4200Run(t3, ticks);
+	soundRun(t3, ticks);
 	m->samplePart += ticks;
 	while (m->samplePart >= T3_CLOCK / 512) {
 		m->samplePart -= T3_CLOCK / 512;
@@ -392,6 +517,8 @@ static uint32_t readUnit(struct T3* t3, uint32_t at) {
 		default:
 			return offset < 0x40 ? 0 : *plainUnit(t3, at);
 		}
+	case 0x209:
+		return readDma(m, offset);
 	case 0x215:
 		return readPen(t3, at);
 	case 0x217:
@@ -539,6 +666,9 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 		}
 		rtcInterrupts(t3);
 		return;
+	case 0x209:
+		writeDma(t3, offset, value);
+		break;
 	case 0x215:
 		writePen(t3, at, value);
 		break;

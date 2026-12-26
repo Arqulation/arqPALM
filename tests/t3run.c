@@ -265,6 +265,15 @@ int main(int argc, char** argv) {
 		}
 		fclose(f);
 	}
+	// PEEK="10009014,25 ...": words of the system's memory at the end
+	for (const char* p = getenv("PEEK"); p && *p; p += strcspn(p, " "), p += strspn(p, " ")) {
+		uint32_t const from = (uint32_t) strtoul(p, NULL, 16);
+		const char* const comma = strchr(p, ',');
+		for (int i = 0, n = comma ? atoi(comma + 1) : 1; i < n; ++i) {
+			printf(i % 8 ? " %08x" : "\npeek %08x: %08x", i % 8 ? t3Peek(t3, from + (uint32_t) i * 4, 4) : from + (uint32_t) i * 4, t3Peek(t3, from + (uint32_t) i * 4, 4));
+		}
+		putchar('\n');
+	}
 	free(state);
 	uint64_t sum = 0;
 	for (size_t i = 0; i < T3_RAM_SIZE; i += 8) {

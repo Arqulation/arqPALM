@@ -719,8 +719,9 @@ void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
 // In fifths of the crystal's ticks: a pair comes each `wait` of them, and the last came soundPart ago
 void t3Sound(struct T3* t3, int16_t before[4], int16_t out[T3_PAIRS * 2]) {
 	struct T3Chip* const c = &t3->chip;
-	uint32_t const divider = c->plain[4][0x60 >> 2] & 0x7f;
-	int64_t const wait = 32 * (int64_t) (divider ? divider : 26), length = (int64_t) T3_FRAME * 5;
+	uint32_t const divider = c->plain[4][0x60 >> 2] & 0x7f, rate = t3->zodiac ? mx1SoundRate(t3) : 0;
+	// (the Zodiac's rate is no part of the crystal's, so its time is counted in parts of a pair)
+	int64_t const wait = t3->zodiac ? T3_CLOCK : 32 * (int64_t) (divider ? divider : 26), length = (int64_t) T3_FRAME * (t3->zodiac ? (rate ? rate : 44100) : 5);
 	uint32_t const count = c->soundCount;
 	// (when the first of this frame came)
 	int64_t const first = length - c->soundPart - (int64_t) (count ? count - 1 : 0) * wait;

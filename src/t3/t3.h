@@ -133,6 +133,11 @@ struct Mx1 {
 		uint32_t control, status;
 		uint8_t data, phase, answered, at, memory[256];
 	} bus;
+	// Memory moved without the processor: 11 channels, each with its eight registers and what it has started with
+	struct {
+		uint32_t control, status, mask, others[29];
+		struct { uint32_t registers[16], from, to, done; } channel[11];
+	} dma;
 	// The units that only keep what is written, by their page
 	uint32_t plain[64][64];
 };
@@ -303,6 +308,8 @@ uint8_t* w4200Memory(struct T3*, uint32_t at);
 uint32_t w4200Read(struct T3*, uint32_t at);
 void w4200Write(struct T3*, uint32_t at, uint32_t value, uint32_t mask);
 // mx1.c
+// The sound port's pairs a second, 0 when it is off
+uint32_t mx1SoundRate(const struct T3* t3);
 void mx1Pen(struct T3* t3, bool down, int x, int y);
 void mx1NewMemory(struct T3* t3);
 void mx1Reset(struct T3*);
