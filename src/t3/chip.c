@@ -31,11 +31,17 @@ static void pinInterrupts(struct T3* t3) {
 	t3Interrupt(t3, T3_INT_GPIO, (c->pinEdge[0] & ~3u) || c->pinEdge[1] || c->pinEdge[2]);
 }
 
+// What this machine has on its pins
+enum { PIN_CODEC_SELECT = 24 };
+
 static void pinsMoved(struct T3* t3, int bank, uint32_t before) {
 	struct T3Chip* const c = &t3->chip;
 	uint32_t const now = pinLevels(c, bank);
 	c->pinEdge[bank] |= (now & ~before & c->pinRising[bank]) | (before & ~now & c->pinFalling[bank]);
 	pinInterrupts(t3);
+	if (bank == 0) {
+		t3CodecSelect(&c->codec, !(now >> PIN_CODEC_SELECT & 1));
+	}
 }
 
 void t3Pin(struct T3* t3, int pin, bool high) {
@@ -123,9 +129,12 @@ static void dmaStart(struct T3* t3, int channel) {
 		for (; length; --length) {
 			const uint8_t* const from = t3Memory(t3, d->source, false);
 			uint8_t* const to = t3Memory(t3, d->target, true);
-			if (from && to) {
-				*to = *from;
+			if (!from || !to) {
+				d->status = (d->status & ~0x80000000u) | 9;
+				say(t3, "dma to nowhere", d->source, d->target);
+				return;
 			}
+			*to = *from;
 			d->source += d->command >> 31;
 			d->target += d->command >> 30 & 1;
 		}
@@ -147,6 +156,102 @@ static void dmaInterrupts(struct T3* t3) {
 		on |= (s & 7) || ((s & 0x20000000) && (s & 8));
 	}
 	t3Interrupt(t3, T3_INT_DMA, on);
+}
+
+static uint32_t serialStatus(const struct T3Serial* s) {
+	unsigned const threshold = (s->control[1] >> 10 & 15) + 1;
+	return s->status | 4 | (s->count ? 8 : 0) | (s->control[0] & 0x80 ? 0x20 : 0) | (s->count >= threshold ? 0x40 : 0) | (uint32_t) (s->count ? s->count - 1 : 15) << 12;
+}
+
+static void serialInterrupts(struct T3* t3) {
+	const struct T3Serial* const s = &t3->chip.serial;
+	uint32_t const status = serialStatus(s);
+	t3Interrupt(t3, T3_INT_SSP, ((status & 0x40) && (s->control[1] & 1)) || ((status & 0x20) && (s->control[1] & 2)) || (status & 0x80));
+}
+
+static uint32_t serialRead(struct T3* t3, uint32_t r) {
+	struct T3Serial* const s = &t3->chip.serial;
+	uint32_t value = 0;
+	if (r < 8) {
+		return s->control[r >> 2];
+	}
+	if (r == 8) {
+		return serialStatus(s);
+	}
+	if (r == 0x10 && s->count) {
+		value = s->in[0];
+		memmove(s->in, s->in + 1, sizeof(s->in) - sizeof(s->in[0]));
+		--s->count;
+		serialInterrupts(t3);
+	}
+	return value;
+}
+
+static void serialWrite(struct T3* t3, uint32_t r, uint32_t value) {
+	struct T3Serial* const s = &t3->chip.serial;
+	if (r < 8) {
+		s->control[r >> 2] = value;
+		if (!(s->control[0] & 0x80)) {
+			s->count = 0;
+			s->status = 0;
+		}
+	} else if (r == 8) {
+		s->status &= ~(value & 0x80);
+	} else if (r == 0x10 && (s->control[0] & 0x80)) {
+		uint16_t const answer = t3CodecWord(&t3->chip.codec, (uint16_t) value);
+		if (s->count < 16) {
+			s->in[s->count++] = answer;
+		} else {
+			s->status |= 0x80;
+		}
+	}
+	serialInterrupts(t3);
+}
+
+// The two-wire bus, a byte at a time. The power chip, a TPS65010 by its address, only keeps its registers
+enum { WIRE_POWER = 0x48 };
+static void wireByte(struct T3* t3) {
+	struct T3Wire* const w = &t3->chip.wire;
+	uint32_t const c = w->control;
+	w->status &= ~2u;
+	if (c & 1) {
+		w->address = (uint8_t) w->data;
+		w->named = w->address & 1;
+		w->status = (w->status & ~1u) | (w->address & 1) | 4;
+		w->status |= 0x40;
+		if (w->address >> 1 != WIRE_POWER) {
+			w->status |= 0x402;
+		}
+	} else if (w->address >> 1 != WIRE_POWER) {
+		w->status |= w->address & 1 ? 0x80 : 0x442;
+	} else if (w->address & 1) {
+		w->data = w->power[w->at++ & 31];
+		w->status |= 0x80 | (c >> 1 & 2);
+	} else {
+		if (w->named) {
+			w->power[w->at++ & 31] = (uint8_t) w->data;
+		} else {
+			w->at = (uint8_t) w->data;
+			w->named = true;
+		}
+		w->status |= 0x40;
+	}
+	say(t3, "wire", w->address, w->data);
+	if (c & 2) {
+		w->status &= ~5u;
+	}
+	w->control &= ~8u;
+	t3Interrupt(t3, T3_INT_I2C, (c & 0x100 && w->status & 0x40) || (c & 0x200 && w->status & 0x80) || (c & 0x400 && w->status & 0x400));
+}
+
+static uint32_t* wireRegister(struct T3Wire* w, uint32_t r) {
+	switch (r) {
+	case 0x1688: return &w->data;
+	case 0x1690: return &w->control;
+	case 0x1698: return &w->status;
+	case 0x16a0: return &w->own;
+	default: return NULL;
+	}
 }
 
 static uint32_t* plainUnit(struct T3* t3, uint32_t at) {
@@ -177,6 +282,12 @@ static uint32_t readUnit(struct T3* t3, uint32_t at) {
 			return (&c->dma[(r - 0x200) >> 4].descriptor)[r >> 2 & 3];
 		}
 		break;
+	case 0x410:
+		return serialRead(t3, r);
+	case 0x403: {
+		const uint32_t* const w = wireRegister(&c->wire, r);
+		return w ? *w : r == 0x1680 ? 3 : 0;
+	}
 	case 0x401: case 0x402: case 0x407:
 		// A serial port with nothing on the other end: always ready to send
 		if (r == 0x14) {
@@ -295,6 +406,28 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 			return;
 		}
 		break;
+	case 0x410:
+		serialWrite(t3, r, value);
+		return;
+	case 0x403: {
+		uint32_t* const w = wireRegister(&c->wire, r);
+		if (r == 0x1698) {
+			c->wire.status &= ~(value & 0x7f0);
+			t3Interrupt(t3, T3_INT_I2C, false);
+		} else if (w) {
+			*w = value;
+			if (r == 0x1690) {
+				if (value & 0x4000) {
+					memset(&c->wire.status, 0, sizeof(c->wire.status));
+				} else if (value & 8) {
+					wireByte(t3);
+				} else if (value & 0x10) {
+					c->wire.status &= ~5u;
+				}
+			}
+		}
+		return;
+	}
 	case 0x409:
 		switch (r) {
 		case 0:
@@ -435,7 +568,9 @@ void t3ChipReset(struct T3* t3) {
 	t3->chip.clocks[0] = 0x121;
 	t3->chip.clocks[1] = 0x17def;
 	memset(t3->chip.pinIn, 0xff, sizeof(t3->chip.pinIn));
-	t3->chip.dma[0].status = 8;
+	t3CodecReset(&t3->chip.codec);
+	t3->chip.codec.battery = 0xc00;
+	t3->chip.codec.aux = 0x800;
 }
 
 // The picture the LCD unit's first channel reads

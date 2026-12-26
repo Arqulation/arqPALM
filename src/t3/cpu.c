@@ -17,8 +17,9 @@ enum { CONTROL_MMU = 1, CONTROL_ALIGN = 2, CONTROL_SYSTEM = 1 << 8, CONTROL_ROM 
 enum { NO_CODE = 0xe7f000f0 };
 
 void t3ForgetPages(struct T3* t3) {
-	for (int i = 0; i < 2 * 2 * T3_TLB; ++i) {
-		(&t3->tlb[0][0][0])[i].tag = NO_PAGE;
+	if (++t3->stamp >= PAGE) {
+		t3->stamp = 1;
+		memset(t3->tlb, 0, sizeof(t3->tlb));
 	}
 	t3->code.tag = NO_PAGE;
 }
@@ -136,7 +137,7 @@ static uint8_t* findPage(struct T3* t3, uint32_t address, bool write, uint32_t* 
 				return host;
 			}
 		}
-		t3->tlb[p][write][address >> 12 & (T3_TLB - 1)] = (struct T3Page) { address & ~(PAGE - 1u), host };
+		t3->tlb[p][write][address >> 12 & (T3_TLB - 1)] = (struct T3Page) { (address & ~(PAGE - 1u)) | t3->stamp, host };
 	}
 	return host;
 }
@@ -166,7 +167,7 @@ static inline uint32_t cpuRead(struct T3* t3, uint32_t address, int size, bool s
 	address &= ~(size - 1u);
 	const struct T3Page* const page = &t3->tlb[privileged(t3)][0][address >> 12 & (T3_TLB - 1)];
 	const uint8_t* host = page->host;
-	if (page->tag != (address & ~(PAGE - 1u))) {
+	if (page->tag != ((address & ~(PAGE - 1u)) | t3->stamp)) {
 		uint32_t physical;
 		host = findPage(t3, address, false, &physical);
 		if (!host) {
@@ -181,7 +182,7 @@ static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int
 	address &= ~(size - 1u);
 	const struct T3Page* const page = &t3->tlb[privileged(t3)][1][address >> 12 & (T3_TLB - 1)];
 	uint8_t* host = page->host;
-	if (page->tag != (address & ~(PAGE - 1u))) {
+	if (page->tag != ((address & ~(PAGE - 1u)) | t3->stamp)) {
 		uint32_t physical;
 		host = findPage(t3, address, true, &physical);
 		if (!host) {

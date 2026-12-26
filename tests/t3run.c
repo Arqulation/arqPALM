@@ -31,6 +31,7 @@ static void say(struct T3* t3, const char* what, uint32_t address, uint32_t valu
 
 int main(int argc, char** argv) {
 	FILE* f = argc > 2 ? fopen(argv[1], "rb") : NULL;
+	setvbuf(stdout, NULL, _IOLBF, 0);
 	uint8_t* const rom = malloc(T3_ROM_SIZE);
 	if (!f || fread(rom, 1, T3_ROM_SIZE, f) != T3_ROM_SIZE) {
 		fprintf(stderr, "t3run <rom> <frames> [picture.ppm]\n");

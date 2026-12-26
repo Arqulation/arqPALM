@@ -49,7 +49,31 @@ struct T3DmaChannel {
 	uint32_t status, descriptor, source, target, command;
 };
 
+// The touch and sound chip
+struct T3Codec {
+	uint16_t page[4][64];
+	uint16_t command;
+	bool selected, commanded, down;
+	uint16_t x, y, battery, aux;
+};
+
+// The chip's first serial port, and the two-wire bus with the power chip on it
+struct T3Serial {
+	uint32_t control[2], status;
+	uint16_t in[16];
+	uint8_t count;
+};
+struct T3Wire {
+	uint32_t data, control, status, own;
+	uint8_t address, at;
+	bool named;
+	uint8_t power[32];
+};
+
 struct T3Chip {
+	struct T3Codec codec;
+	struct T3Serial serial;
+	struct T3Wire wire;
 	// Interrupt controller: what is asked for, let through, and sent to the fast interrupt
 	uint32_t intPending, intMask, intFast, intIdle;
 	// Pins: three registers of 32 each
@@ -83,8 +107,10 @@ struct T3 {
 	bool asleep;
 	uint8_t* rom;
 	uint8_t* ram;
-	// Host pointers to pages last used: [privileged][writing]
+	// Host pointers to pages last used: [privileged][writing]. A tag is the page's address and, below it, the stamp it was
+	// kept under: forgetting them all takes a new stamp
 	struct T3Page tlb[2][2][T3_TLB];
+	uint32_t stamp;
 	struct T3Page code;
 	bool codePrivileged;
 	void* fault;
@@ -107,6 +133,12 @@ void t3ForgetPages(struct T3*);
 bool t3Translate(struct T3*, uint32_t address, bool write, bool privileged, uint32_t* physical, uint32_t* status);
 uint8_t* t3Memory(struct T3*, uint32_t physical, bool write);
 uint32_t t3Peek(struct T3*, uint32_t address, int size);
+
+// codec.c
+void t3CodecReset(struct T3Codec*);
+void t3CodecSelect(struct T3Codec*, bool selected);
+uint16_t t3CodecWord(struct T3Codec*, uint16_t word);
+void t3CodecPen(struct T3Codec*, bool down, uint16_t x, uint16_t y);
 
 // chip.c
 void t3ChipReset(struct T3*);
