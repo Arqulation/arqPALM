@@ -1,0 +1,460 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
+#include "t3.h"
+
+#include <string.h>
+
+// The units of Intel's PXA26x that the Tungsten T3's system uses
+
+static void say(struct T3* t3, const char* what, uint32_t address, uint32_t value) {
+	if (t3->log) {
+		t3->log(t3, what, address, value);
+	}
+}
+
+void t3Interrupt(struct T3* t3, int number, bool on) {
+	if (on) {
+		t3->chip.intPending |= 1u << number;
+	} else {
+		t3->chip.intPending &= ~(1u << number);
+	}
+}
+
+static uint32_t pinLevels(const struct T3Chip* c, int bank) { return (c->pinOut[bank] & c->pinDirection[bank]) | (c->pinIn[bank] & ~c->pinDirection[bank]); }
+
+static void pinInterrupts(struct T3* t3) {
+	struct T3Chip* const c = &t3->chip;
+	t3Interrupt(t3, T3_INT_GPIO0, c->pinEdge[0] & 1);
+	t3Interrupt(t3, T3_INT_GPIO1, c->pinEdge[0] & 2);
+	t3Interrupt(t3, T3_INT_GPIO, (c->pinEdge[0] & ~3u) || c->pinEdge[1] || c->pinEdge[2]);
+}
+
+static void pinsMoved(struct T3* t3, int bank, uint32_t before) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const now = pinLevels(c, bank);
+	c->pinEdge[bank] |= (now & ~before & c->pinRising[bank]) | (before & ~now & c->pinFalling[bank]);
+	pinInterrupts(t3);
+}
+
+void t3Pin(struct T3* t3, int pin, bool high) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const before = pinLevels(c, pin >> 5), bit = 1u << (pin & 31);
+	c->pinIn[pin >> 5] = high ? c->pinIn[pin >> 5] | bit : c->pinIn[pin >> 5] & ~bit;
+	pinsMoved(t3, pin >> 5, before);
+}
+
+static void timerInterrupts(struct T3* t3) {
+	for (int i = 0; i < 4; ++i) {
+		t3Interrupt(t3, T3_INT_TIMER0 + i, t3->chip.timerStatus >> i & 1);
+	}
+}
+
+static void rtcInterrupts(struct T3* t3) {
+	t3Interrupt(t3, T3_INT_RTC_ALARM, t3->chip.rtcStatus & 1);
+	t3Interrupt(t3, T3_INT_RTC_SECOND, t3->chip.rtcStatus & 2);
+}
+
+uint32_t t3NextEvent(const struct T3* t3) {
+	const struct T3Chip* const c = &t3->chip;
+	uint32_t next = T3_CLOCK - c->rtcPart;
+	for (int i = 0; i < 4; ++i) {
+		uint32_t const wait = c->timerMatch[i] - c->timer;
+		if (wait && wait < next) {
+			next = wait;
+		}
+	}
+	return next;
+}
+
+void t3ChipRun(struct T3* t3, uint32_t ticks) {
+	struct T3Chip* const c = &t3->chip;
+	for (int i = 0; i < 4; ++i) {
+		uint32_t const wait = c->timerMatch[i] - c->timer;
+		if (wait && wait <= ticks && (c->timerEnable >> i & 1)) {
+			c->timerStatus |= 1u << i;
+		}
+	}
+	c->timer += ticks;
+	timerInterrupts(t3);
+	c->rtcPart += ticks;
+	if (c->rtcPart >= T3_CLOCK) {
+		c->rtcPart -= T3_CLOCK;
+		++c->rtc;
+		if (c->rtcStatus & 8) {
+			c->rtcStatus |= 2;
+		}
+		if ((c->rtcStatus & 4) && c->rtc == c->rtcAlarm) {
+			c->rtcStatus |= 1;
+		}
+		rtcInterrupts(t3);
+	}
+}
+
+static uint32_t readWord(struct T3* t3, uint32_t at) {
+	uint8_t* const p = t3Memory(t3, at & ~3u, false);
+	uint32_t v = 0;
+	if (p) {
+		memcpy(&v, p, 4);
+	}
+	return v;
+}
+
+// Memory to memory at once; for a unit, when that unit is there to ask
+static void dmaStart(struct T3* t3, int channel) {
+	struct T3DmaChannel* const d = &t3->chip.dma[channel];
+	for (int guard = 0; guard < 4096; ++guard) {
+		if (!(d->status & 0x40000000)) {
+			if (d->descriptor & 1) {
+				break;
+			}
+			uint32_t const at = d->descriptor;
+			d->descriptor = readWord(t3, at);
+			d->source = readWord(t3, at + 4);
+			d->target = readWord(t3, at + 8);
+			d->command = readWord(t3, at + 12);
+		}
+		if (d->command & 0x30000000) {
+			say(t3, "dma for a unit", d->source, d->target);
+			return;
+		}
+		uint32_t length = d->command & 0x1fff;
+		for (; length; --length) {
+			const uint8_t* const from = t3Memory(t3, d->source, false);
+			uint8_t* const to = t3Memory(t3, d->target, true);
+			if (from && to) {
+				*to = *from;
+			}
+			d->source += d->command >> 31;
+			d->target += d->command >> 30 & 1;
+		}
+		d->command &= ~0x1fffu;
+		if (d->command & 0x00200000) {
+			d->status |= 4;
+		}
+		if ((d->status & 0x40000000) || (d->descriptor & 1)) {
+			break;
+		}
+	}
+	d->status = (d->status & ~0x80000000u) | 8;
+}
+
+static void dmaInterrupts(struct T3* t3) {
+	bool on = false;
+	for (int i = 0; i < 16; ++i) {
+		uint32_t const s = t3->chip.dma[i].status;
+		on |= (s & 7) || ((s & 0x20000000) && (s & 8));
+	}
+	t3Interrupt(t3, T3_INT_DMA, on);
+}
+
+static uint32_t* plainUnit(struct T3* t3, uint32_t at) {
+	unsigned const page = (at >> 20 & 15) | (at >> 20 & 0x10);
+	return &t3->chip.plain[page & 31][at >> 2 & 63];
+}
+
+static uint32_t readUnit(struct T3* t3, uint32_t at) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const r = at & 0xffff;
+	switch (at >> 20) {
+	case 0x400:
+		if (r < 0x40) {
+			return c->dma[r >> 2].status;
+		}
+		if (r == 0xf0) {
+			uint32_t v = 0;
+			for (int i = 0; i < 16; ++i) {
+				uint32_t const s = c->dma[i].status;
+				v |= (uint32_t) ((s & 7) || ((s & 0x20000000) && (s & 8))) << i;
+			}
+			return v;
+		}
+		if (r >= 0x100 && r < 0x1a0) {
+			return c->dmaRequest[(r - 0x100) >> 2];
+		}
+		if (r >= 0x200 && r < 0x300) {
+			return (&c->dma[(r - 0x200) >> 4].descriptor)[r >> 2 & 3];
+		}
+		break;
+	case 0x401: case 0x402: case 0x407:
+		// A serial port with nothing on the other end: always ready to send
+		if (r == 0x14) {
+			return 0x60;
+		}
+		if (r == 0x08) {
+			return 1;
+		}
+		if (r == 0) {
+			return 0;
+		}
+		break;
+	case 0x409:
+		switch (r) {
+		case 0: return c->rtc;
+		case 4: return c->rtcAlarm;
+		case 8: return c->rtcStatus;
+		case 12: return c->rtcTrim;
+		}
+		break;
+	case 0x40a:
+		switch (r) {
+		case 0: case 4: case 8: case 12: return c->timerMatch[r >> 2];
+		// As far as it is into this slice
+		case 0x10: return c->timer;
+		case 0x14: return c->timerStatus;
+		case 0x18: return c->watchdog;
+		case 0x1c: return c->timerEnable;
+		}
+		break;
+	case 0x40d:
+		switch (r) {
+		case 0: return c->intPending & c->intMask & ~c->intFast;
+		case 4: return c->intMask;
+		case 8: return c->intFast;
+		case 12: return c->intPending & c->intMask & c->intFast;
+		case 0x10: return c->intPending;
+		case 0x14: return c->intIdle;
+		}
+		break;
+	case 0x40e: {
+		unsigned const bank = (r >> 2) % 3;
+		if (r < 0x0c) {
+			return pinLevels(c, bank);
+		}
+		if (r < 0x18) {
+			return c->pinDirection[bank];
+		}
+		if (r < 0x30) {
+			return 0;
+		}
+		if (r < 0x3c) {
+			return c->pinRising[bank];
+		}
+		if (r < 0x48) {
+			return c->pinFalling[bank];
+		}
+		if (r < 0x54) {
+			return c->pinEdge[bank];
+		}
+		if (r < 0x6c) {
+			return c->pinFunction[(r - 0x54) >> 2];
+		}
+		break;
+	}
+	case 0x40f:
+		return r == 0x30 ? c->resetStatus : c->power[r >> 2 & 15];
+	case 0x413:
+		// The slow crystal is on and steady
+		return r == 8 ? c->clocks[2] | 1 : c->clocks[(r >> 2) % 3];
+	case 0x440:
+		if (r < 0x10) {
+			return c->lcd[r >> 2];
+		}
+		if (r == 0x38) {
+			return c->lcdStatus;
+		}
+		if (r >= 0x200 && r < 0x220) {
+			return (&c->lcdDma[(r - 0x200) >> 4].descriptor)[r >> 2 & 3];
+		}
+		break;
+	case 0x480:
+		return c->memory[r >> 2 & 31];
+	default:
+		break;
+	}
+	return at >> 28 == 4 ? *plainUnit(t3, at) : 0;
+}
+
+static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const r = at & 0xffff;
+	switch (at >> 20) {
+	case 0x400:
+		if (r < 0x40) {
+			struct T3DmaChannel* const d = &c->dma[r >> 2];
+			bool const was = d->status & 0x80000000;
+			d->status = (value & 0xe0000000) | (d->status & 0x10f & ~(value & 7));
+			if (value & 0x80000000) {
+				d->status &= ~8u;
+				if (!was) {
+					dmaStart(t3, r >> 2);
+				}
+			} else {
+				d->status |= 8;
+			}
+			dmaInterrupts(t3);
+			return;
+		}
+		if (r >= 0x100 && r < 0x1a0) {
+			c->dmaRequest[(r - 0x100) >> 2] = value;
+			return;
+		}
+		if (r >= 0x200 && r < 0x300) {
+			(&c->dma[(r - 0x200) >> 4].descriptor)[r >> 2 & 3] = value;
+			return;
+		}
+		break;
+	case 0x409:
+		switch (r) {
+		case 0:
+			c->rtc = value;
+			c->rtcPart = 0;
+			return;
+		case 4:
+			c->rtcAlarm = value;
+			return;
+		case 8:
+			c->rtcStatus = (c->rtcStatus & 3 & ~value) | (value & 12);
+			rtcInterrupts(t3);
+			return;
+		case 12:
+			c->rtcTrim = value;
+			return;
+		}
+		break;
+	case 0x40a:
+		switch (r) {
+		case 0: case 4: case 8: case 12:
+			c->timerMatch[r >> 2] = value;
+			t3->left = 0;
+			return;
+		case 0x10:
+			c->timer = value;
+			return;
+		case 0x14:
+			c->timerStatus &= ~value;
+			timerInterrupts(t3);
+			return;
+		case 0x18:
+			c->watchdog |= value & 1;
+			return;
+		case 0x1c:
+			c->timerEnable = value & 15;
+			return;
+		}
+		break;
+	case 0x40d:
+		switch (r) {
+		case 4:
+			c->intMask = value;
+			return;
+		case 8:
+			c->intFast = value;
+			return;
+		case 0x14:
+			c->intIdle = value;
+			return;
+		}
+		break;
+	case 0x40e: {
+		unsigned const bank = (r >> 2) % 3;
+		uint32_t const before = pinLevels(c, bank);
+		if (r >= 0x54 && r < 0x6c) {
+			c->pinFunction[(r - 0x54) >> 2] = value;
+			return;
+		}
+		if (r >= 0x0c && r < 0x18) {
+			c->pinDirection[bank] = value;
+		} else if (r >= 0x18 && r < 0x24) {
+			c->pinOut[bank] |= value;
+		} else if (r >= 0x24 && r < 0x30) {
+			c->pinOut[bank] &= ~value;
+		} else if (r >= 0x30 && r < 0x3c) {
+			c->pinRising[bank] = value;
+		} else if (r >= 0x3c && r < 0x48) {
+			c->pinFalling[bank] = value;
+		} else if (r >= 0x48 && r < 0x54) {
+			c->pinEdge[bank] &= ~value;
+		}
+		pinsMoved(t3, bank, before);
+		return;
+	}
+	case 0x40f:
+		if (r == 0x30) {
+			c->resetStatus &= ~value;
+		} else if (r == 4) {
+			c->power[1] &= ~value;
+		} else {
+			c->power[r >> 2 & 15] = value;
+		}
+		return;
+	case 0x413:
+		c->clocks[(r >> 2) % 3] = value;
+		return;
+	case 0x440:
+		if (r < 0x10) {
+			if (r == 0 && (c->lcd[0] & 1) && !(value & 1)) {
+				c->lcdStatus |= 0x80;
+			}
+			// Asked to stop after this frame: it has
+			if (r == 0 && (value & 0x400)) {
+				value &= ~0x401u;
+				c->lcdStatus |= 1;
+			}
+			c->lcd[r >> 2] = value;
+			return;
+		}
+		if (r == 0x38) {
+			c->lcdStatus &= ~value;
+			return;
+		}
+		if (r >= 0x200 && r < 0x220) {
+			(&c->lcdDma[(r - 0x200) >> 4].descriptor)[r >> 2 & 3] = value;
+			return;
+		}
+		break;
+	case 0x480:
+		c->memory[r >> 2 & 31] = value;
+		return;
+	default:
+		break;
+	}
+	if (at >> 28 == 4) {
+		*plainUnit(t3, at) = value;
+	}
+}
+
+uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
+	uint32_t value = readUnit(t3, physical & ~3u) >> (physical & 3) * 8;
+	value = size == 4 ? value : value & ((1u << size * 8) - 1);
+	say(t3, "read", physical, value);
+	return value;
+}
+
+void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
+	value = size == 4 ? value : value & ((1u << size * 8) - 1);
+	say(t3, "write", physical, value);
+	writeUnit(t3, physical & ~3u, value << (physical & 3) * 8);
+}
+
+void t3ChipReset(struct T3* t3) {
+	memset(&t3->chip, 0, sizeof(t3->chip));
+	// A hard reset; every pin not driven is taken as high
+	t3->chip.resetStatus = 1;
+	t3->chip.clocks[0] = 0x121;
+	t3->chip.clocks[1] = 0x17def;
+	memset(t3->chip.pinIn, 0xff, sizeof(t3->chip.pinIn));
+	t3->chip.dma[0].status = 8;
+}
+
+// The picture the LCD unit's first channel reads
+void t3Draw(struct T3* t3) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t at = c->lcdDma[0].descriptor;
+	int dot = 0;
+	memset(t3->picture, 0, sizeof(t3->picture));
+	if (!(c->lcd[0] & 1)) {
+		return;
+	}
+	for (int guard = 0; guard < 16 && dot < T3_WIDTH * T3_HEIGHT; ++guard) {
+		uint32_t const from = readWord(t3, at + 4), command = readWord(t3, at + 12);
+		if (!(command & 0x04000000)) {
+			for (uint32_t i = 0; i < (command & 0xfffff) && dot < T3_WIDTH * T3_HEIGHT; i += 2) {
+				const uint8_t* const p = t3Memory(t3, from + i, false);
+				t3->picture[dot++] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+			}
+		}
+		at = readWord(t3, at);
+	}
+}

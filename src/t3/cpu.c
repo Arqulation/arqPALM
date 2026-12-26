@@ -1,0 +1,516 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
+#include "t3.h"
+
+#include <setjmp.h>
+#include <stdlib.h>
+#include <string.h>
+
+// The processor: Arqulators' ARM core as an ARMv5TE, with the XScale's memory management unit and coprocessors. Every
+// instruction takes one step of time; the caches hold nothing that memory doesn't, so cleaning them does nothing
+
+enum { PAGE = 4096, NO_PAGE = 1 };
+enum { CONTROL_MMU = 1, CONTROL_ALIGN = 2, CONTROL_SYSTEM = 1 << 8, CONTROL_ROM = 1 << 9, CONTROL_VECTORS = 1 << 13 };
+// Stands in the pipeline for code that couldn't be fetched: it faults if it is reached
+enum { NO_CODE = 0xe7f000f0 };
+
+void t3ForgetPages(struct T3* t3) {
+	for (int i = 0; i < 2 * 2 * T3_TLB; ++i) {
+		(&t3->tlb[0][0][0])[i].tag = NO_PAGE;
+	}
+	t3->code.tag = NO_PAGE;
+}
+
+// What stands at a physical address: memory, or NULL for the chip's registers and what isn't there
+uint8_t* t3Memory(struct T3* t3, uint32_t physical, bool write) {
+	if (physical < 0x04000000) {
+		return write ? NULL : t3->rom + (physical & (T3_ROM_SIZE - 1));
+	}
+	if (physical >= 0xa0000000 && physical < 0xa0000000 + T3_RAM_SIZE) {
+		return t3->ram + (physical - 0xa0000000);
+	}
+	return NULL;
+}
+
+static uint32_t tableWord(struct T3* t3, uint32_t physical) {
+	const uint8_t* const p = t3Memory(t3, physical & ~3u, false);
+	uint32_t value = 0;
+	if (p) {
+		memcpy(&value, p, 4);
+	}
+	return value;
+}
+
+// Walks the tables. On failure, what the fault status register is to say
+bool t3Translate(struct T3* t3, uint32_t address, bool write, bool privileged, uint32_t* physical, uint32_t* status) {
+	if (address < 0x02000000) {
+		address |= t3->cp.process & 0xfe000000;
+	}
+	if (!(t3->cp.control & CONTROL_MMU)) {
+		*physical = address;
+		return true;
+	}
+	uint32_t const first = tableWord(t3, (t3->cp.table & ~0x3fffu) | address >> 20 << 2);
+	unsigned const domain = first >> 5 & 15;
+	unsigned const rights = t3->cp.domains >> domain * 2 & 3;
+	unsigned permission;
+	bool const section = (first & 3) == 2;
+	if (!(first & 3)) {
+		*status = 5;
+		return false;
+	}
+	if (section) {
+		*physical = (first & 0xfff00000) | (address & 0xfffff);
+		permission = first >> 10 & 3;
+	} else {
+		uint32_t const second = (first & 3) == 1 ? tableWord(t3, (first & ~0x3ffu) | (address >> 12 & 0xff) << 2) : tableWord(t3, (first & ~0xfffu) | (address >> 10 & 0x3ff) << 2);
+		switch (second & 3) {
+		case 1:
+			*physical = (second & 0xffff0000) | (address & 0xffff);
+			permission = second >> (4 + (address >> 14 & 3) * 2) & 3;
+			break;
+		case 2:
+			*physical = (second & ~0xfffu) | (address & 0xfff);
+			permission = second >> (4 + (address >> 10 & 3) * 2) & 3;
+			break;
+		case 3:
+			// The XScale's extended small page in a coarse table, a tiny one in a fine
+			*physical = (first & 3) == 1 ? (second & ~0xfffu) | (address & 0xfff) : (second & ~0x3ffu) | (address & 0x3ff);
+			permission = second >> 4 & 3;
+			break;
+		default:
+			*status = domain << 4 | 7;
+			return false;
+		}
+	}
+	if (rights == 3) {
+		return true;
+	}
+	if (rights != 1) {
+		*status = domain << 4 | (section ? 9 : 11);
+		return false;
+	}
+	bool allowed;
+	switch (permission) {
+	case 0:
+		// The control register's two bits make it readable
+		allowed = !write && ((t3->cp.control & CONTROL_ROM) || ((t3->cp.control & CONTROL_SYSTEM) && privileged));
+		break;
+	case 1:
+		allowed = privileged;
+		break;
+	case 2:
+		allowed = privileged || !write;
+		break;
+	default:
+		allowed = true;
+		break;
+	}
+	*status = domain << 4 | (section ? 13 : 15);
+	return allowed;
+}
+
+static bool privileged(const struct T3* t3) { return (t3->cpu.cpsr & 0x1f) != 0x10; }
+
+static __attribute__((noreturn, cold)) void dataFault(struct T3* t3, uint32_t address, uint32_t status) {
+	t3->cp.faultStatus = status;
+	t3->cp.faultAddress = address;
+	longjmp(*(jmp_buf*) t3->fault, 1);
+}
+
+// The page an address is in, or NULL when it is no plain memory: then *physical has where it is
+static uint8_t* findPage(struct T3* t3, uint32_t address, bool write, uint32_t* physical) {
+	bool const p = privileged(t3);
+	uint32_t status;
+	if (!t3Translate(t3, address, write, p, physical, &status)) {
+		dataFault(t3, address, status);
+	}
+	uint8_t* const host = t3Memory(t3, *physical & ~(PAGE - 1u), write);
+	// Quarters of a page may have rights of their own, so only what holds for all of it is kept
+	if (host) {
+		uint32_t other;
+		for (uint32_t q = 0; q < PAGE; q += 1024) {
+			if (!t3Translate(t3, (address & ~(PAGE - 1u)) + q, write, p, &other, &status) || (other ^ *physical) >> 12) {
+				return host;
+			}
+		}
+		t3->tlb[p][write][address >> 12 & (T3_TLB - 1)] = (struct T3Page) { address & ~(PAGE - 1u), host };
+	}
+	return host;
+}
+
+static inline uint32_t loadHost(const uint8_t* p, int size) {
+	if (size == 4) {
+		uint32_t v;
+		memcpy(&v, p, 4);
+		return v;
+	}
+	if (size == 2) {
+		uint16_t v;
+		memcpy(&v, p, 2);
+		return v;
+	}
+	return *p;
+}
+
+static inline void checkAligned(struct T3* t3, uint32_t address, int size) {
+	if ((t3->cp.control & CONTROL_ALIGN) && (address & (size - 1))) {
+		dataFault(t3, address, 1);
+	}
+}
+
+static inline uint32_t cpuRead(struct T3* t3, uint32_t address, int size, bool seq) {
+	checkAligned(t3, address, size);
+	address &= ~(size - 1u);
+	const struct T3Page* const page = &t3->tlb[privileged(t3)][0][address >> 12 & (T3_TLB - 1)];
+	const uint8_t* host = page->host;
+	if (page->tag != (address & ~(PAGE - 1u))) {
+		uint32_t physical;
+		host = findPage(t3, address, false, &physical);
+		if (!host) {
+			return t3ChipRead(t3, physical, size);
+		}
+	}
+	return loadHost(host + (address & (PAGE - 1)), size);
+}
+
+static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int size, bool seq) {
+	checkAligned(t3, address, size);
+	address &= ~(size - 1u);
+	const struct T3Page* const page = &t3->tlb[privileged(t3)][1][address >> 12 & (T3_TLB - 1)];
+	uint8_t* host = page->host;
+	if (page->tag != (address & ~(PAGE - 1u))) {
+		uint32_t physical;
+		host = findPage(t3, address, true, &physical);
+		if (!host) {
+			t3ChipWrite(t3, physical, value, size);
+			return;
+		}
+	}
+	memcpy(host + (address & (PAGE - 1)), &value, size);
+}
+
+// Code, or NO_CODE where there is none
+static inline uint32_t codeAt(struct T3* t3, uint32_t address, int size) {
+	address &= ~(size - 1u);
+	if (t3->code.tag != (address & ~(PAGE - 1u)) || t3->codePrivileged != privileged(t3)) {
+		uint32_t physical, status;
+		t3->code.tag = NO_PAGE;
+		if (!t3Translate(t3, address, false, privileged(t3), &physical, &status)) {
+			return NO_CODE;
+		}
+		uint8_t* const host = t3Memory(t3, physical & ~(PAGE - 1u), false);
+		if (!host) {
+			return NO_CODE;
+		}
+		t3->code = (struct T3Page) { address & ~(PAGE - 1u), host };
+		t3->codePrivileged = privileged(t3);
+	}
+	return loadHost(t3->code.host + (address & (PAGE - 1)), size);
+}
+
+static bool cpRead(struct T3* t3, uint32_t opcode, uint32_t* value) {
+	struct T3Control* const cp = &t3->cp;
+	unsigned const number = opcode >> 8 & 15, n = opcode >> 16 & 15, m = opcode & 15, two = opcode >> 5 & 7;
+	*value = 0;
+	if (number == 14 && privileged(t3)) {
+		// Performance counters, power and clock modes, and debugging
+		*value = n == 1 && m == 0 ? (uint32_t) t3->instructions : 0;
+		return true;
+	}
+	if (number != 15 || !privileged(t3)) {
+		return false;
+	}
+	switch (n) {
+	case 0:
+		*value = two == 1 ? 0x0b1aa1aa : 0x69052d06;
+		break;
+	case 1:
+		*value = two == 1 ? cp->auxiliary : cp->control;
+		break;
+	case 2:
+		*value = cp->table;
+		break;
+	case 3:
+		*value = cp->domains;
+		break;
+	case 5:
+		*value = cp->faultStatus;
+		break;
+	case 6:
+		*value = cp->faultAddress;
+		break;
+	case 13:
+		*value = cp->process;
+		break;
+	case 15:
+		*value = cp->access;
+		break;
+	default:
+		break;
+	}
+	return true;
+}
+
+static bool cpWrite(struct T3* t3, uint32_t opcode, uint32_t value) {
+	struct T3Control* const cp = &t3->cp;
+	unsigned const number = opcode >> 8 & 15, n = opcode >> 16 & 15, two = opcode >> 5 & 7;
+	if (number == 0 && (opcode >> 21 & 7) == 1) {
+		// The XScale's multiply into its 40-bit accumulator: MIA, MIAPH, MIAxy. Rs is where MCR has its register
+		int32_t const a = (int32_t) t3->cpu.r[opcode & 15], b = (int32_t) value;
+		int64_t sum = (int64_t) cp->accumulator;
+		if (n == 0) {
+			sum += (int64_t) a * b;
+		} else if (n == 8) {
+			sum += (int64_t) (int16_t) a * (int16_t) b + (int64_t) (a >> 16) * (b >> 16);
+		} else if (n >= 12) {
+			sum += (int64_t) (n & 2 ? a >> 16 : (int16_t) a) * (n & 1 ? b >> 16 : (int16_t) b);
+		} else {
+			return false;
+		}
+		cp->accumulator = (uint64_t) sum & 0xffffffffffull;
+		return true;
+	}
+	if (number == 14 && privileged(t3)) {
+		if (n == 7) {
+			if (t3->log) {
+				t3->log(t3, "power mode", 7, value);
+			}
+			if ((value & 3) == 1) {
+				t3->idle = true;
+				t3->left = 0;
+			} else if ((value & 3) == 3) {
+				t3->asleep = true;
+				t3->left = 0;
+			}
+		}
+		return true;
+	}
+	if (number != 15 || !privileged(t3)) {
+		return false;
+	}
+	switch (n) {
+	case 1:
+		if (two == 1) {
+			cp->auxiliary = value;
+		} else {
+			cp->control = value;
+			t3ForgetPages(t3);
+		}
+		break;
+	case 2:
+		cp->table = value;
+		t3ForgetPages(t3);
+		break;
+	case 3:
+		cp->domains = value;
+		t3ForgetPages(t3);
+		break;
+	case 5:
+		cp->faultStatus = value;
+		break;
+	case 6:
+		cp->faultAddress = value;
+		break;
+	case 7:
+		t3->code.tag = NO_PAGE;
+		break;
+	case 8:
+		t3ForgetPages(t3);
+		break;
+	case 13:
+		cp->process = value;
+		t3ForgetPages(t3);
+		break;
+	case 15:
+		cp->access = value;
+		break;
+	default:
+		break;
+	}
+	return true;
+}
+
+static struct Inst* decodedAt(struct T3* t3, uint32_t address);
+
+#define ARM(name) t3_##name
+#define ARM_V5TE 1
+#define ARM_COPROCESSOR 1
+#define ARM_CTX struct T3*
+#define ARM_CPU_TYPE struct T3Cpu
+#define ARM_CPU(t3) (&(t3)->cpu)
+#define ARM_READ cpuRead
+#define ARM_WRITE cpuWrite
+#define ARM_FETCH(t3, address, thumb) codeAt(t3, address, (thumb) ? 2 : 4)
+#define ARM_IDLE(t3) ((void) 0)
+#define ARM_CODE16(t3, address) codeAt(t3, address, 2)
+#define ARM_CODE32(t3, address) codeAt(t3, address, 4)
+#define ARM_JUMPED(t3, pc) ((void) 0)
+#define ARM_FETCH_NEEDED(t3, pc, thumb) true
+#define ARM_BLOCK_ADDRESS(t3, address) ((address) & ~3u)
+#define ARM_IRQ_TAKEN(t3, pc) ((void) 0)
+#define ARM_VECTOR_BASE(t3) (((t3)->cp.control & CONTROL_VECTORS) ? 0xffff0000u : 0)
+#define ARM_CP_READ cpRead
+#define ARM_CP_WRITE cpWrite
+#include "arm-psr.inc"
+#include "arm-flags.inc"
+#include "arm-decode.inc"
+#include "arm-step.inc"
+
+static struct Inst* decodedAt(struct T3* t3, uint32_t address) { return &t3->decoded[(address >> 1) & (T3_DECODED - 1)]; }
+
+static void step(struct T3* t3, uint32_t* before) {
+	struct T3Cpu* const cpu = &t3->cpu;
+	if (t3Fast(t3) && !(cpu->cpsr & PSR_F)) {
+		int const width = cpu->cpsr & PSR_T ? 2 : 4;
+		t3_stepException(t3, MODE_FIQ, 0x1c, cpu->r[15] - width + 4);
+		cpu->cpsr |= PSR_F;
+	} else if (t3Irq(t3) && !cpu->irqMasked) {
+		t3_stepTakeIrq(t3);
+	}
+	bool const thumb = cpu->cpsr & PSR_T;
+	int const width = thumb ? 2 : 4;
+	uint32_t const opcode = cpu->prefetch[0];
+	uint32_t const address = cpu->r[15] - width;
+	cpu->irqMasked = cpu->cpsr & PSR_I;
+	cpu->prefetch[0] = cpu->prefetch[1];
+	cpu->r[15] += width;
+	cpu->prefetch[1] = codeAt(t3, cpu->r[15], width);
+	if (__builtin_expect(opcode == (thumb ? NO_CODE & 0xffff : NO_CODE) || (thumb && opcode == (uint32_t) NO_CODE), 0)) {
+		uint32_t physical, status;
+		if (!t3Translate(t3, address, false, privileged(t3), &physical, &status) || !t3Memory(t3, physical, false)) {
+			t3->cp.faultStatus = status;
+			if (t3->log) {
+				t3->log(t3, "no code", address, cpu->r[14]);
+			}
+			t3_stepException(t3, MODE_ABORT, 0x0c, address + 4);
+			return;
+		}
+	}
+	struct Inst* const in = decodedAt(t3, address);
+	if (in->address != address || in->opcode != opcode || in->thumb != thumb) {
+		if (thumb) {
+			t3_decodeThumb(in, address, (uint16_t) opcode);
+		} else {
+			t3_decodeArm(in, address, opcode);
+		}
+	}
+	if (in->cond != COND_AL && !t3_passes(cpu->cpsr, in->cond)) {
+		return;
+	}
+	if (in->kind == I_MEM || in->kind == I_BLOCK || in->kind == I_SWP) {
+		memcpy(before, cpu->r, sizeof(cpu->r));
+	} else if (in->kind == I_STUB && !thumb && (opcode & 0x0fe00ff8) == 0x0c400000) {
+		// MAR and MRA: the accumulator from two registers, and to them
+		uint32_t* const low = &cpu->r[opcode >> 12 & 15];
+		uint32_t* const high = &cpu->r[opcode >> 16 & 15];
+		if (opcode & 0x00100000) {
+			*low = (uint32_t) t3->cp.accumulator;
+			*high = (uint32_t) ((int64_t) (t3->cp.accumulator << 24) >> 56);
+		} else {
+			t3->cp.accumulator = *low | (uint64_t) (*high & 0xff) << 32;
+		}
+		return;
+	}
+	t3_stepExecute(t3, in);
+}
+
+void t3CpuRun(struct T3* t3, int32_t instructions) {
+	jmp_buf fault;
+	uint32_t before[16];
+	t3->fault = &fault;
+	t3->left = instructions;
+	if (setjmp(fault)) {
+		// A load or store that wasn't let through: its registers are as they were
+		memcpy(t3->cpu.r, before, sizeof(before));
+		uint32_t const address = t3->cpu.r[15] - (t3->cpu.cpsr & PSR_T ? 4 : 8);
+		if (t3->log) {
+			t3->log(t3, "data fault", t3->cp.faultAddress, address);
+		}
+		t3_stepException(t3, MODE_ABORT, 0x10, address + 8);
+	}
+	while (t3->left > 0) {
+		--t3->left;
+		++t3->instructions;
+		step(t3, before);
+	}
+	t3->fault = NULL;
+}
+
+void t3CpuReset(struct T3* t3) {
+	memset(&t3->cpu, 0, sizeof(t3->cpu));
+	memset(&t3->cp, 0, sizeof(t3->cp));
+	t3->cpu.cpsr = MODE_SUPERVISOR | PSR_I | PSR_F;
+	t3->cpu.mode = MODE_SUPERVISOR;
+	t3->cp.control = 0x78;
+	t3ForgetPages(t3);
+	t3->cpu.r[15] = 4;
+	t3_stepRefetch(t3);
+	t3->cpu.fetchSeq = true;
+	t3->cpu.irqMasked = true;
+}
+
+uint32_t t3Peek(struct T3* t3, uint32_t address, int size) {
+	uint32_t physical, status;
+	const uint8_t* p;
+	return t3Translate(t3, address, false, true, &physical, &status) && (p = t3Memory(t3, physical, false)) ? loadHost(p, size) : 0;
+}
+
+struct T3* t3Create(const uint8_t* rom, size_t size) {
+	struct T3* const t3 = calloc(1, sizeof(*t3));
+	if (!t3 || size != T3_ROM_SIZE) {
+		free(t3);
+		return NULL;
+	}
+	t3->rom = malloc(T3_ROM_SIZE);
+	t3->ram = calloc(1, T3_RAM_SIZE);
+	t3->decoded = calloc(T3_DECODED, sizeof(struct Inst));
+	if (!t3->rom || !t3->ram || !t3->decoded) {
+		t3Destroy(t3);
+		return NULL;
+	}
+	memcpy(t3->rom, rom, size);
+	for (int i = 0; i < T3_DECODED; ++i) {
+		t3->decoded[i].address = NO_PAGE;
+	}
+	t3Reset(t3);
+	return t3;
+}
+
+void t3Destroy(struct T3* t3) {
+	if (t3) {
+		free(t3->rom);
+		free(t3->ram);
+		free(t3->decoded);
+		free(t3);
+	}
+}
+
+void t3Reset(struct T3* t3) {
+	t3->idle = t3->asleep = false;
+	t3ChipReset(t3);
+	t3CpuReset(t3);
+}
+
+void t3Run(struct T3* t3, uint32_t ticks) {
+	while (ticks) {
+		uint32_t slice = t3NextEvent(t3);
+		if (slice > ticks) {
+			slice = ticks;
+		}
+		if (t3->idle && (t3->chip.intPending & t3->chip.intMask)) {
+			t3->idle = false;
+		}
+		if (!t3->idle && !t3->asleep) {
+			// An interrupt or a timer's new target is seen after at most this much
+			if (slice > 64) {
+				slice = 64;
+			}
+			t3CpuRun(t3, (int32_t) slice * T3_PACE);
+		}
+		t3ChipRun(t3, slice);
+		ticks -= slice;
+	}
+}

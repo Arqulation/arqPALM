@@ -1,0 +1,122 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
+#ifndef ARQ_PALM_T3_H
+#define ARQ_PALM_T3_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// A Palm OS 5 machine: the Tungsten T3, on Intel's PXA26x, an ARMv5TE with a memory management unit
+
+enum {
+	T3_ROM_SIZE = 16 << 20,
+	T3_RAM_SIZE = 64 << 20,
+	T3_WIDTH = 320,
+	T3_HEIGHT = 480,
+	// The crystal the chip's timers count, and how many instructions pass in one of its ticks: about 100 million a second
+	T3_CLOCK = 3686400,
+	T3_PACE = 27,
+	T3_TLB = 1024,
+	T3_DECODED = 1 << 14,
+};
+
+struct T3Cpu {
+	uint32_t r[16], cpsr, spsr;
+	uint32_t bank[6][7];
+	uint32_t bankSpsr[6];
+	uint32_t prefetch[2];
+	uint32_t mode;
+	bool irqMasked;
+	bool fetchSeq;
+};
+
+// The system control coprocessor, and the XScale's own
+struct T3Control {
+	uint32_t control, auxiliary, table, domains, faultStatus, faultAddress, process, access;
+	uint64_t accumulator;
+};
+
+// The chip's interrupts, by their bits
+enum {
+	T3_INT_GPIO0 = 8, T3_INT_GPIO1 = 9, T3_INT_GPIO = 10, T3_INT_USB = 11, T3_INT_I2S = 13, T3_INT_LCD = 17, T3_INT_I2C = 18, T3_INT_STUART = 20,
+	T3_INT_BTUART = 21, T3_INT_FFUART = 22, T3_INT_MMC = 23, T3_INT_SSP = 24, T3_INT_DMA = 25, T3_INT_TIMER0 = 26, T3_INT_RTC_SECOND = 30, T3_INT_RTC_ALARM = 31,
+};
+
+struct T3DmaChannel {
+	uint32_t status, descriptor, source, target, command;
+};
+
+struct T3Chip {
+	// Interrupt controller: what is asked for, let through, and sent to the fast interrupt
+	uint32_t intPending, intMask, intFast, intIdle;
+	// Pins: three registers of 32 each
+	uint32_t pinIn[3], pinOut[3], pinDirection[3], pinRising[3], pinFalling[3], pinEdge[3], pinFunction[6];
+	uint32_t timerMatch[4], timer, timerStatus, timerEnable, watchdog;
+	uint32_t rtc, rtcAlarm, rtcStatus, rtcTrim, rtcPart;
+	uint32_t power[16], resetStatus;
+	uint32_t clocks[3];
+	struct T3DmaChannel dma[16];
+	uint32_t dmaRequest[40];
+	uint32_t lcd[4], lcdFrame[2], lcdStatus, lcdBranch[2];
+	struct { uint32_t descriptor, source, id, command; } lcdDma[2];
+	uint32_t memory[32];
+	// The units that only keep what is written, by their page
+	uint32_t plain[32][64];
+};
+
+struct T3Page {
+	uint32_t tag;
+	uint8_t* host;
+};
+
+struct T3 {
+	struct T3Cpu cpu;
+	struct T3Control cp;
+	struct T3Chip chip;
+	uint64_t instructions;
+	// Instructions left in this slice, and in this tick of the timers
+	int32_t left;
+	bool idle;
+	bool asleep;
+	uint8_t* rom;
+	uint8_t* ram;
+	// Host pointers to pages last used: [privileged][writing]
+	struct T3Page tlb[2][2][T3_TLB];
+	struct T3Page code;
+	bool codePrivileged;
+	void* fault;
+	struct Inst* decoded;
+	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
+	uint16_t picture[T3_WIDTH * T3_HEIGHT];
+};
+
+struct T3* t3Create(const uint8_t* rom, size_t size);
+void t3Destroy(struct T3*);
+void t3Reset(struct T3*);
+// Runs for so many ticks of the 3.6864 MHz clock
+void t3Run(struct T3*, uint32_t ticks);
+void t3Draw(struct T3*);
+
+// cpu.c
+void t3CpuReset(struct T3*);
+void t3CpuRun(struct T3*, int32_t instructions);
+void t3ForgetPages(struct T3*);
+bool t3Translate(struct T3*, uint32_t address, bool write, bool privileged, uint32_t* physical, uint32_t* status);
+uint8_t* t3Memory(struct T3*, uint32_t physical, bool write);
+uint32_t t3Peek(struct T3*, uint32_t address, int size);
+
+// chip.c
+void t3ChipReset(struct T3*);
+void t3ChipRun(struct T3*, uint32_t ticks);
+uint32_t t3ChipRead(struct T3*, uint32_t physical, int size);
+void t3ChipWrite(struct T3*, uint32_t physical, uint32_t value, int size);
+uint32_t t3NextEvent(const struct T3*);
+void t3Interrupt(struct T3*, int number, bool on);
+void t3Pin(struct T3*, int pin, bool high);
+static inline bool t3Fast(const struct T3* t3) { return t3->chip.intPending & t3->chip.intMask & t3->chip.intFast; }
+static inline bool t3Irq(const struct T3* t3) { return t3->chip.intPending & t3->chip.intMask & ~t3->chip.intFast; }
+
+#endif
