@@ -65,6 +65,12 @@ int main(int argc, char** argv) {
 		t3->chip.codec.aux = (uint16_t) strtoul(getenv("AUX"), NULL, 0);
 	}
 	int const flip = getenv("FLIP") ? atoi(getenv("FLIP")) : 0;
+	// LOAD=file starts from a state, SAVE=file keeps one at the end (its empty parts take no room on the disk)
+	uint8_t* const state = malloc(t3StateSize());
+	if (getenv("LOAD") && (!(f = fopen(getenv("LOAD"), "rb")) || !state || fread(state, 1, t3StateSize(), f) != t3StateSize() || !t3LoadState(t3, state, t3StateSize()))) {
+		fprintf(stderr, "no state\n");
+		return 1;
+	}
 	const char* input = getenv("INPUT");
 	int const frames = atoi(argv[2]);
 	for (int i = 0; i < frames; ++i) {
@@ -103,6 +109,28 @@ int main(int argc, char** argv) {
 	for (int i = 0; i < 16; ++i) {
 		printf("r%d %08x%c", i, t3->cpu.r[i], i % 8 == 7 ? '\n' : ' ');
 	}
+	if (getenv("SAVE") && state && (f = fopen(getenv("SAVE"), "wb"))) {
+		static const uint8_t nothing[4096];
+		t3SaveState(t3, state);
+		size_t const size = t3StateSize();
+		for (size_t at = 0; at < size; at += 4096) {
+			size_t const part = size - at < 4096 ? size - at : 4096;
+			if (part == 4096 && !memcmp(state + at, nothing, part)) {
+				fseek(f, (long) (at + part), SEEK_SET);
+			} else {
+				fwrite(state + at, 1, part, f);
+			}
+		}
+		fclose(f);
+	}
+	free(state);
+	uint64_t sum = 0;
+	for (size_t i = 0; i < T3_RAM_SIZE; i += 8) {
+		uint64_t v;
+		memcpy(&v, t3->ram + i, 8);
+		sum = (sum ^ v) * 0x100000001b3 + (sum >> 47);
+	}
+	printf("ram %016llx\n", (unsigned long long) sum);
 	if (argc > 3) {
 		save(t3, argv[3]);
 	}

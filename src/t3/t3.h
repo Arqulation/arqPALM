@@ -134,6 +134,9 @@ void t3Reset(struct T3*);
 // Runs for so many ticks of the 3.6864 MHz clock
 void t3Run(struct T3*, uint32_t ticks);
 void t3Draw(struct T3*);
+size_t t3StateSize(void);
+void t3SaveState(struct T3*, uint8_t* out);
+bool t3LoadState(struct T3*, const uint8_t* in, size_t size);
 
 // cpu.c
 void t3CpuReset(struct T3*);

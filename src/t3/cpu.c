@@ -495,6 +495,49 @@ void t3Reset(struct T3* t3) {
 	t3CpuReset(t3);
 }
 
+// Everything that changes, field by field but for the RAM at the end: no host pointers
+static const char stateMark[8] = "arqT3 1";
+enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 };
+
+size_t t3StateSize(void) { return sizeof(stateMark) + STATE_REST + T3_RAM_SIZE; }
+
+static void statePart(uint8_t** at, void* part, size_t size, bool save) {
+	if (save) {
+		memcpy(*at, part, size);
+	} else {
+		memcpy(part, *at, size);
+	}
+	*at += size;
+}
+
+static void stateAll(struct T3* t3, uint8_t* at, bool save) {
+	statePart(&at, &t3->cpu, sizeof(t3->cpu), save);
+	statePart(&at, &t3->cp, sizeof(t3->cp), save);
+	statePart(&at, &t3->chip, sizeof(t3->chip), save);
+	statePart(&at, &t3->instructions, 8, save);
+	statePart(&at, &t3->left, 4, save);
+	statePart(&at, &t3->idle, 1, save);
+	statePart(&at, &t3->asleep, 1, save);
+	statePart(&at, t3->ram, T3_RAM_SIZE, save);
+}
+
+void t3SaveState(struct T3* t3, uint8_t* out) {
+	memcpy(out, stateMark, sizeof(stateMark));
+	stateAll(t3, out + sizeof(stateMark), true);
+}
+
+bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
+	if (size != t3StateSize() || memcmp(in, stateMark, sizeof(stateMark))) {
+		return false;
+	}
+	stateAll(t3, (uint8_t*) in + sizeof(stateMark), false);
+	t3ForgetPages(t3);
+	for (int i = 0; i < T3_DECODED; ++i) {
+		t3->decoded[i].address = NO_PAGE;
+	}
+	return true;
+}
+
 void t3Run(struct T3* t3, uint32_t ticks) {
 	while (ticks) {
 		uint32_t slice = t3NextEvent(t3);
