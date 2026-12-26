@@ -59,6 +59,9 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] Games put in and started by the same steps as on the older machines, a new one without its introduction
 - [x] Its memory kept, save states, sound, and the machine in the core
 - [ ] Its memory card slot, whose chip is a Winbond W86L488
-- [ ] Its speed measured on the handhelds, then a recompiler after arqGBA's
-- [ ] Save states quick enough for run-ahead, with 64 MB of memory
+- [x] A recompiler after arqGBA's for 64-bit ARM and x86-64. It gives what the interpreter gives, instruction for instruction,
+      but where a program writes over the system's page table: compiled code sees that later, as a real chip's TLB would
+- [x] Save states quick enough for run-ahead: of the 64 MB only the pages written since are copied
+- [ ] The recompiler for 32-bit ARM
+- [ ] Its speed measured on every handheld
 - [ ] The Zodiac

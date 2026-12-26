@@ -5,7 +5,8 @@ It runs thirteen machines with their own system, puts a game in and starts it:
 
 - in colour: Palm m515, m505, m130 and IIIc;
 - in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000;
-- with an ARM processor and Palm OS 5: Palm Tungsten T3. It is new here and still slow: it needs a fast device.
+- with an ARM processor and Palm OS 5: Palm Tungsten T3. It is new here. It is quick on 64-bit ARM and x86-64
+  hosts, which have a recompiler for it; on others it needs a very fast device.
 
 Of the older ones the m515 runs the most. `docs/ROADMAP.md` has what is left.
 

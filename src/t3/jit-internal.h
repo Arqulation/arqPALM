@@ -105,7 +105,7 @@ struct JitCore {
 	struct JitEntry* entries;
 	// The backend's shared routines for this core: the CPU's registers, instructions left and flags out of and back into the
 	// host's, the flags alone, the ways out (enum JitExit; bail takes its site from the return address), the jump to the
-	// block of a key, the memory accesses by enum MemKind, a page's host address for reading and for writing, and shifts by a
+	// block of a key, the memory accesses by enum MemKind, an instruction of the system's, a page's host address for reading and for writing, and shifts by a
 	// register
 	uint8_t* spill;
 	uint8_t* reload;
@@ -116,6 +116,7 @@ struct JitCore {
 	uint8_t* bail;
 	uint8_t* dispatch;
 	uint8_t* mem[8];
+	uint8_t* system;
 	uint8_t* probe[2];
 	uint8_t* shift[4];
 };
@@ -161,6 +162,10 @@ void jitAddSite(struct T3Jit*, const uint8_t* at, uint32_t pc, unsigned before);
 uint64_t t3JitLoad(struct T3*, uint32_t address, uint32_t size, uint32_t isSigned);
 uint32_t t3JitStore(struct T3*, uint32_t address, uint32_t value, uint32_t size);
 uint8_t* t3JitProbe(struct T3*, uint32_t address, uint32_t write);
+bool t3JitSystemStep(struct T3*, uint32_t address);
+// The same for compiled code to call, the instructions of the block up to it counted; returns the code to go on at, or NULL
+// when it is left to the interpreter
+const uint8_t* t3JitSystem(struct T3*, uint32_t address, uint32_t count);
 // The memory behind a page when all of it can be used alike, or NULL (cpu.c)
 uint8_t* t3WholePage(struct T3*, uint32_t address, bool write, bool privileged);
 

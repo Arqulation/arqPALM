@@ -418,16 +418,33 @@ static struct Block* compile(struct T3* t3, int core, uint32_t address, bool thu
 	return b;
 }
 
+const uint8_t* t3JitSystem(struct T3* t3, uint32_t address, uint32_t count) {
+	struct T3Jit* const j = t3->jit;
+	const struct JitCore* const c = &j->core[1];
+	// The interrupt mask is looked at one instruction late, so one must follow in this slice
+	if (t3->left <= (int32_t) count || !t3JitSystemStep(t3, address)) {
+		return NULL;
+	}
+	t3->left -= (int32_t) count;
+	if ((t3->cpu.cpsr & 0x1f) == MODE_USER || t3->pages->checked != j->mapCount || t3->pages->checkedAt != j->mapsAt) {
+		return c->look;
+	}
+	bool const thumb = t3->cpu.cpsr & PSR_T;
+	uint32_t const key = (t3->cpu.r[15] - (thumb ? 2 : 4)) | thumb;
+	const struct JitEntry* const fast = &c->entries[jitSlot(key)];
+	return fast->key == key ? fast->entry : c->look;
+}
+
 int32_t t3JitRun(struct T3* t3) {
 	struct T3Jit* const j = t3->jit;
 	int const core = (t3->cpu.cpsr & 0x1f) != MODE_USER;
 	struct JitCore* const c = &j->core[core];
 	bool ran = false;
 	int32_t steps = 1;
-	if (t3->pages->checked != j->mapCount || t3->pages->checkedAt != j->mapsAt) {
-		checkMaps(t3);
-	}
 	while (t3->left > 0) {
+		if (t3->pages->checked != j->mapCount || t3->pages->checkedAt != j->mapsAt) {
+			checkMaps(t3);
+		}
 		bool const thumb = t3->cpu.cpsr & PSR_T;
 		uint32_t const address = t3->cpu.r[15] - (thumb ? 2 : 4);
 		if (!thumb && (address & 3)) {
@@ -461,6 +478,10 @@ int32_t t3JitRun(struct T3* t3) {
 	}
 	if (ran) {
 		t3Refetch(t3);
+		// (as the last instruction found it: one that changes it is never a slice's last here)
+		if (t3->left <= 0) {
+			t3->cpu.irqMasked = t3->cpu.cpsr & PSR_I;
+		}
 	}
 	return steps;
 }

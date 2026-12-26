@@ -76,14 +76,15 @@ static void ldrLiteral(struct Emitter* e, int rt, const uint64_t* literal) {
 // Shared routines.
 
 // The constants a core's routines load
-enum { LIT_ENTRIES, LIT_LOAD, LIT_STORE, LIT_PROBE, LITERALS };
+enum { LIT_ENTRIES, LIT_LOAD, LIT_STORE, LIT_PROBE, LIT_SYSTEM, LITERALS };
 
 static const uint64_t* emitLiterals(struct Emitter* e, const struct JitCore* jc) {
 	while ((uintptr_t) e->p & 7) {
 		emit32(e, 0xd503201f);
 	}
 	const uint64_t* const at = (const uint64_t*) (void*) e->p;
-	uint64_t const values[LITERALS] = { (uint64_t) (uintptr_t) jc->entries, (uint64_t) (uintptr_t) t3JitLoad, (uint64_t) (uintptr_t) t3JitStore, (uint64_t) (uintptr_t) t3JitProbe };
+	uint64_t const values[LITERALS] = { (uint64_t) (uintptr_t) jc->entries, (uint64_t) (uintptr_t) t3JitLoad, (uint64_t) (uintptr_t) t3JitStore, (uint64_t) (uintptr_t) t3JitProbe,
+		(uint64_t) (uintptr_t) t3JitSystem };
 	for (int i = 0; i < LITERALS; ++i) {
 		emit32(e, (uint32_t) values[i]);
 		emit32(e, (uint32_t) (values[i] >> 32));
@@ -273,6 +274,19 @@ static void emitProbe(struct Emitter* e, const struct JitCore* jc, bool write, c
 	aRet(e);
 }
 
+// An instruction of the system's: its address in w1, the block's instructions up to it in w2
+static void emitSystem(struct Emitter* e, const struct JitCore* jc, const uint64_t* literals) {
+	aPush(e, 29, LR, 16);
+	aBl(e, jc->spill);
+	aMovX(e, 0, T3_REG);
+	ldrLiteral(e, 16, &literals[LIT_SYSTEM]);
+	aBlr(e, 16);
+	aBl(e, jc->reload);
+	aPop(e, 29, LR, 16);
+	cbzX(e, 0, jc->bail);
+	aBr(e, 0);
+}
+
 // A shift by a register: w0 shifted by the low byte of w1, into w1 with the carry in w17, as
 // ARM(shifter) has them; changes w0, w1, w16 and w17.
 static void emitShiftRoutine(struct Emitter* e, int type) {
@@ -376,6 +390,8 @@ bool backendInit(struct T3Jit* jit) {
 			jc->probe[write] = routine(e, "probe");
 			emitProbe(e, jc, write, literals);
 		}
+		jc->system = routine(e, "system");
+		emitSystem(e, jc, literals);
 		for (int type = 0; type < 4; ++type) {
 			jc->shift[type] = routine(e, "shift");
 			emitShiftRoutine(e, type);
@@ -682,6 +698,12 @@ static void emitAlu(struct Compiler* c, const struct Inst* in) {
 
 // Leaves an instruction to the interpreter; true when what follows in the block is never come to
 static bool emitInterpret(struct Compiler* c, const struct Inst* in) {
+	if (systemCall(c->core, in)) {
+		aMovImm(&c->e, 1, in->address);
+		aMovImm(&c->e, 2, (uint32_t) c->pending);
+		callMem(c, in, c->jc->system);
+		return true;
+	}
 	uint8_t* const skip = condSkip(c, in->cond);
 	callMem(c, in, c->jc->bail);
 	if (skip) {

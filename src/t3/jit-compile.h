@@ -203,6 +203,26 @@ static inline bool cacheOp(int core, const struct Inst* in) {
 	return core && in->kind == I_COPROC && !in->load && (in->opcode >> 8 & 15) == 15 && (in->opcode >> 16 & 15) == 7;
 }
 
+// The system's own instructions that compiled code has done without leaving: SWI, MSR, a return that restores the CPSR, and the
+// domain register's reads and writes
+static inline bool systemCall(int core, const struct Inst* in) {
+	if (!core || in->cond != COND_AL) {
+		return false;
+	}
+	switch (in->kind) {
+	case I_SWI:
+		return true;
+	case I_MSR:
+		return in->op2.isImm || in->op2.rm != 15;
+	case I_ALU:
+		return in->rd == 15 && in->setFlags && !isTest(in->op) && !shiftsByReg(in);
+	case I_COPROC:
+		return (in->opcode >> 8 & 15) == 15 && (in->opcode >> 16 & 15) == 3 && (in->opcode >> 12 & 15) != 15;
+	default:
+		return false;
+	}
+}
+
 // The flags an instruction reads, counting as reads anything that may leave the block or hand the CPU to the interpreter (the
 // CPSR must then be whole): every access to memory may.
 static inline int flagsRead(int core, const struct Inst* in) {

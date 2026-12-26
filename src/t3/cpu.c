@@ -579,6 +579,30 @@ static void step(struct T3* t3, uint32_t* before) {
 	t3_stepExecute(t3, in);
 }
 
+// For compiled code: the instruction at an address, one of the system's (systemCall), done as step does it, with the CPU whole.
+// False, and nothing done, when an interrupt waits: which instruction it comes at is step's to say
+bool t3JitSystemStep(struct T3* t3, uint32_t address) {
+	if (t3Irq(t3) || t3Fast(t3)) {
+		return false;
+	}
+	struct T3Cpu* const cpu = &t3->cpu;
+	bool const thumb = cpu->cpsr & PSR_T;
+	int const width = thumb ? 2 : 4;
+	uint32_t const opcode = codeAt(t3, address, width);
+	struct Inst* const in = decodedAt(t3, address);
+	if (in->address != address || in->opcode != opcode || in->thumb != thumb) {
+		if (thumb) {
+			t3_decodeThumb(in, address, (uint16_t) opcode);
+		} else {
+			t3_decodeArm(in, address, opcode);
+		}
+	}
+	cpu->r[15] = address + 2 * (uint32_t) width;
+	cpu->irqMasked = cpu->cpsr & PSR_I;
+	t3_stepExecute(t3, in);
+	return true;
+}
+
 void t3CpuRun(struct T3* t3, int32_t instructions) {
 	jmp_buf fault;
 	uint32_t before[16];

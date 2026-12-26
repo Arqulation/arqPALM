@@ -335,6 +335,22 @@ static uint8_t* routine(struct Emitter* e, const char* name) {
 	return start = e->p;
 }
 
+// An instruction of the system's: its address in ecx, the block's instructions up to it in edx
+static void emitSystem(struct Emitter* e, const struct JitCore* jc) {
+	xCall(e, jc->spill);
+	xMovRR(e, 8, RDI, T3_REG);
+	xMovRR(e, 4, RSI, RCX);
+	xAluI(e, X_SUB, 8, R(RSP), 8);
+	callAbs(e, (const void*) t3JitSystem);
+	xAluI(e, X_ADD, 8, R(RSP), 8);
+	xMovRR(e, 8, RDX, RAX);
+	xCall(e, jc->reload);
+	xTest(e, 8, R(RDX), RDX);
+	xJcc(e, CC_E, jc->bail);
+	xAluI(e, X_ADD, 8, R(RSP), 8);
+	xJmpR(e, RDX);
+}
+
 bool backendInit(struct T3Jit* jit) {
 	struct Emitter emitter = { .start = jit->code, .p = jit->code, .end = jit->codeEnd };
 	struct Emitter* const e = &emitter;
@@ -363,6 +379,8 @@ bool backendInit(struct T3Jit* jit) {
 			jc->probe[write] = routine(e, "probe");
 			emitProbe(e, jc, core, write);
 		}
+		jc->system = routine(e, "system");
+		emitSystem(e, jc);
 		for (int type = 0; type < 4; ++type) {
 			jc->shift[type] = routine(e, "shift");
 			emitShiftRoutine(e, type);
@@ -692,6 +710,12 @@ static void emitAlu(struct Compiler* c, const struct Inst* in) {
 
 // Leaves an instruction to the interpreter; true when what follows in the block is never come to
 static bool emitInterpret(struct Compiler* c, const struct Inst* in) {
+	if (systemCall(c->core, in)) {
+		xMovI(&c->e, RCX, in->address);
+		xMovI(&c->e, RDX, (uint32_t) c->pending);
+		callMem(c, in, c->jc->system);
+		return true;
+	}
 	uint8_t* const skip = condSkip(c, in->cond);
 	callMem(c, in, c->jc->bail);
 	if (skip) {
