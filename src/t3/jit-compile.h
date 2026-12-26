@@ -198,9 +198,9 @@ static inline int condReads(int cond) {
 	return reads[cond >> 1];
 }
 
-// An MCR to the cache operations: the caches hold nothing that memory doesn't.
+// An MCR to the cache operations: the caches hold nothing that memory doesn't. (One of them waits for an interrupt on the Zodiac.)
 static inline bool cacheOp(int core, const struct Inst* in) {
-	return core && in->kind == I_COPROC && !in->load && (in->opcode >> 8 & 15) == 15 && (in->opcode >> 16 & 15) == 7;
+	return core && in->kind == I_COPROC && !in->load && (in->opcode >> 8 & 15) == 15 && (in->opcode >> 16 & 15) == 7 && (in->opcode & 0xef) != 0x80;
 }
 
 // The system's own instructions that compiled code has done without leaving: SWI, MSR, a return that restores the CPSR, and the
