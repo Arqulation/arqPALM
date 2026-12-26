@@ -21,8 +21,8 @@ The m515, which the Machine option starts with, runs nearly everything. A game's
 look wrong on it: take the colour edition, or a grey machine such as the Vx.
 
 A game collection sold on a memory card is an image of the whole card (`.bin` or `.img`, or in a `.zip`). It goes into
-the slot of the m515, m505 or m130, and the launcher shows its programs. The card is write-protected here:
-scores go into the Palm's own memory. The Tungsten T3's slot isn't there yet.
+the slot of the Tungsten T3, m515, m505 or m130, and the launcher shows its programs. The card is write-protected here:
+scores go into the Palm's own memory.
 
 A Palm's memory is its disk, and a battery keeps it. Here it is a file in the save folder, named after the game and the
 machine (`Name.m515.ram`): scores, settings and registrations are in it, and the clock goes on while it is off. The

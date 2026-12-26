@@ -58,7 +58,7 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] The Tungsten T3 to its launcher: memory management, interrupts, timers, DMA, the screen unit, the pen, the buttons
 - [x] Games put in and started by the same steps as on the older machines, a new one without its introduction
 - [x] Its memory kept, save states, sound, and the machine in the core
-- [ ] Its memory card slot, whose chip is a Winbond W86L488
+- [x] Its memory card slot, whose chip is a Winbond W86L488: a card that is in from the start, write-protected
 - [x] A recompiler after arqGBA's for 64-bit ARM and x86-64. It gives what the interpreter gives, instruction for instruction,
       but where a program writes over the system's page table: compiled code sees that later, as a real chip's TLB would
 - [x] Save states quick enough for run-ahead: of the 64 MB only the pages written since are copied
