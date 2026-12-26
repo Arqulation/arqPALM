@@ -45,7 +45,7 @@ static void pinInterrupts(struct T3* t3) {
 }
 
 // What this machine has on its pins
-enum { PIN_CODEC_SELECT = 24, PIN_PEN = 37 };
+enum { PIN_CODEC_SELECT = 24, PIN_PEN = 37, PIN_POWER_CHIP = 14 };
 
 static void pinsMoved(struct T3* t3, int bank, uint32_t before) {
 	struct T3Chip* const c = &t3->chip;
@@ -75,6 +75,8 @@ static void soundRun(struct T3*, uint32_t ticks);
 
 void t3Pen(struct T3* t3, bool down, int x, int y) {
 	struct T3Chip* const c = &t3->chip;
+	x = x < 0 ? 0 : x >= T3_WIDTH ? T3_WIDTH - 1 : x;
+	y = y < 0 ? 0 : y >= T3_HEIGHT ? T3_HEIGHT - 1 : y;
 	// Its readings fall to the right and downwards
 	t3CodecPen(&c->codec, down, (uint16_t) (3800 - x * 3500 / T3_WIDTH), (uint16_t) (3800 - y * 3500 / T3_HEIGHT));
 	t3Pin(t3, PIN_PEN, !down);
@@ -309,7 +311,7 @@ static void serialWrite(struct T3* t3, uint32_t r, uint32_t value) {
 enum { WIRE_POWER = 0x48, POWER_PINS = 0x10 };
 static uint8_t powerRead(const struct T3Wire* w, unsigned at) {
 	uint8_t const v = w->power[at];
-	return at == POWER_PINS ? v & (0xf0 | v >> 4) : v;
+	return at != POWER_PINS ? v : (uint8_t) ((v & (0xf0 | v >> 4)) | (w->held && !(v & 0x10)));
 }
 
 static void wireByte(struct T3* t3) {
@@ -672,6 +674,40 @@ void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
 	value = size == 4 ? value : value & ((1u << size * 8) - 1);
 	say(t3, "write", physical, value);
 	writeUnit(t3, physical & ~3u, value << (physical & 3) * 8);
+}
+
+// In fifths of the crystal's ticks: a pair comes each `wait` of them, and the last came soundPart ago
+void t3Sound(struct T3* t3, int16_t before[4], int16_t out[T3_PAIRS * 2]) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const divider = c->plain[4][0x60 >> 2] & 0x7f;
+	int64_t const wait = 32 * (int64_t) (divider ? divider : 26), length = (int64_t) T3_FRAME * 5;
+	uint32_t const count = c->soundCount;
+	// (when the first of this frame came)
+	int64_t const first = length - c->soundPart - (int64_t) (count ? count - 1 : 0) * wait;
+	for (int i = 0; i < T3_PAIRS; ++i) {
+		// A pair late, so that the one after it is there as well
+		int64_t const at = length * i / T3_PAIRS - first;
+		int64_t n = at < 0 ? -1 : at / wait;
+		int64_t const part = at - n * wait;
+		n = n < (int64_t) count ? n : (int64_t) count - 1;
+		for (int side = 0; side < 2; ++side) {
+			int const to = n >= 0 ? (int16_t) (c->sound[n] >> side * 16) : before[2 + side];
+			int const from = n >= 1 ? (int16_t) (c->sound[n - 1] >> side * 16) : before[n ? side : 2 + side];
+			out[i * 2 + side] = (int16_t) (from + (to - from) * (part < 0 ? 0 : part > wait ? wait : part) / wait);
+		}
+	}
+	for (int side = 0; side < 2 && count; ++side) {
+		before[side] = count > 1 ? (int16_t) (c->sound[count - 2] >> side * 16) : before[2 + side];
+		before[2 + side] = (int16_t) (c->sound[count - 1] >> side * 16);
+	}
+	c->soundCount = 0;
+}
+
+void t3PowerButton(struct T3* t3, bool held) {
+	if (t3->chip.wire.held != held) {
+		t3->chip.wire.held = held;
+		t3Pin(t3, PIN_POWER_CHIP, !held);
+	}
 }
 
 void t3ChipReset(struct T3* t3) {

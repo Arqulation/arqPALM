@@ -18,6 +18,7 @@ enum {
 	T3_HEIGHT = 480,
 	// The crystal the chip's timers count, and how many instructions pass in one of its ticks: about 100 million a second
 	T3_CLOCK = 3686400,
+	T3_FRAME = T3_CLOCK / 60,
 	T3_PACE = 27,
 	T3_TLB = 1024,
 	T3_DECODED = 1 << 14,
@@ -73,6 +74,7 @@ struct T3Wire {
 	uint8_t address, at;
 	bool named;
 	uint8_t power[32];
+	bool held;   // the power button, on the power chip
 };
 
 struct T3Chip {
@@ -151,6 +153,14 @@ int t3Install(struct T3*, const struct PalmFiles* files, uint32_t time);
 // The game of a system that has it already
 int t3Start(struct T3*, const struct PalmFiles* files);
 
+// keep.c: its memory from and to a file (palm/keep.h), and its ROM by its contents
+struct PalmKept;
+struct PalmKept t3Kept(struct T3*);
+bool t3KeepRead(struct T3*, const uint8_t* data, size_t size, uint64_t now);
+bool t3RomKnown(const uint8_t* data, size_t size);
+// Goes to the launcher, so that a program saves what it has to
+void t3Leave(struct T3*);
+
 // cpu.c
 void t3CpuReset(struct T3*);
 void t3CpuRun(struct T3*, int32_t instructions);
@@ -181,7 +191,11 @@ enum T3Button {
 	T3_BUTTON_MEMO = 12, T3_BUTTON_SELECT = 14,
 };
 void t3Buttons(struct T3*, uint32_t down);
+void t3PowerButton(struct T3*, bool held);
 void t3Pin(struct T3*, int pin, bool high);
+// What it played in the frame just run, at 48,000 pairs a second: T3_PAIRS of them, going on from before, the last two of the frame before
+enum { T3_RATE = 48000, T3_PAIRS = T3_RATE / 60 };
+void t3Sound(struct T3*, int16_t before[4], int16_t out[T3_PAIRS * 2]);
 // The stylus on the screen, in its dots
 void t3Pen(struct T3*, bool down, int x, int y);
 static inline bool t3Fast(const struct T3* t3) { return t3->chip.intPending & t3->chip.intMask & t3->chip.intFast; }

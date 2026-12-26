@@ -8,7 +8,17 @@
 // kept as a file, packed page by page, so that nothing long has to be done at once while a game runs.
 #include "palm.h"
 
-enum { PALM_PAGE = 0x10000, PALM_PAGES = PALM_RAM_SIZE / PALM_PAGE };
+// Pages of a machine, and the most any has: a Tungsten T3's 64 MB
+enum { PALM_PAGE = 0x10000, PALM_PAGES = 1024, PALM_CLOCK = 8 };
+
+// What is kept of a machine, whichever it is
+struct PalmKept {
+	uint8_t* ram;
+	uint32_t ramSize;
+	uint32_t machine;            // which one, and which ROM: another's memory isn't taken
+	char edition;                // of its memory in the file, '1' unless that once was another
+	uint8_t clock[PALM_CLOCK];   // as it has it
+};
 
 struct PalmKeep {
 	uint8_t* packed[PALM_PAGES];
@@ -22,11 +32,17 @@ struct PalmKeep {
 void palmKeepFree(struct PalmKeep* keep);
 // Looks at one page, once a frame. True when a whole round found nothing changed since the round before, so the pages
 // belong together, and they aren't in the file yet.
-bool palmKeepStep(struct PalmKeep* keep, const struct Palm* palm);
+bool palmKeepStep(struct PalmKeep* keep, const struct PalmKept* kept);
 // All pages at once; true when they aren't in the file yet
-bool palmKeepAll(struct PalmKeep* keep, const struct Palm* palm);
+bool palmKeepAll(struct PalmKeep* keep, const struct PalmKept* kept);
 // The file's contents, in memory the caller frees; now is the time of the host, in seconds. NULL without memory for it.
-uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t now, size_t* size);
+uint8_t* palmKeepFile(struct PalmKeep* keep, const struct PalmKept* kept, uint64_t now, size_t* size);
+// Such a file's memory and clock into kept, and how many seconds ago that was. False, with nothing changed, when the
+// file isn't whole or is another machine's.
+bool palmKeepTake(struct PalmKept* kept, const uint8_t* data, size_t size, uint64_t now, uint64_t* ago);
+
+// One of the older machines
+struct PalmKept palmKept(struct Palm* palm);
 // Memory from such a file, into a machine just switched on, which starts from it as after its reset button. Its clock
 // has gone on. False, with nothing changed, when the file isn't whole or is another model's.
 bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t now);

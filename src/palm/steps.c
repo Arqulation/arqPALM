@@ -43,7 +43,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 #define CALL_(number, kinds, ...) call(l, number, kinds, (const uint32_t[]) { __VA_ARGS__ })
 
 enum Step {
-	START, SET_CLOCK, KEEP_DATE, CALIBRATE, INTRODUCED, USER, USER_KNOWN, USER_OPENED, USER_FOUND, USER_REMOVED, USER_MADE, USER_LOCKED, USER_UNLOCKED, USER_RELEASED, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
+	START, SET_CLOCK, KEEP_DATE, CALIBRATE, INTRODUCED, TOUCHED, USER, USER_KNOWN, USER_OPENED, USER_FOUND, USER_REMOVED, USER_MADE, USER_LOCKED, USER_UNLOCKED, USER_RELEASED, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
 	ITEM_SET, CLOSED, ALL, LAUNCHER, STARTED, OVER,
 };
 
@@ -61,7 +61,7 @@ static bool copyIn(struct PalmLoader* l, uint32_t to, const struct PalmItem* ite
 // The system's record of its user, in its preferences: a version, when it last met a desktop, and at the end the lengths
 // of the name and of what was said then, and both. The first system's is shorter; an ARM one's
 // has its numbers the other way round, and a gap after the version
-enum { INTRODUCTION = 0x73657470 /* setp, Palm OS 5's program for it */ };
+enum { INTRODUCTION = 0x73657470 /* setp, Palm OS 5's program for it */, DIGITISER = 0x7064616c /* pdal */ };
 enum { USER_TYPE = 0x70737973 /* psys */, USER_ID = 4 };
 static struct PalmItem userRecord(const struct PalmLoader* l) {
 	static const uint8_t old[30] = { [21] = 5, [23] = 1, [24] = 'P', 'a', 'l', 'm' };
@@ -85,7 +85,8 @@ void palmLoaderNext(struct PalmLoader* l) {
 		case SET_CLOCK:
 			// Before any game is there: every program is told of a new time, and some start playing whatever they are told
 			if (!l->time || l->start) {
-				l->step = l->start ? USER : CALIBRATE;
+				// (Palm OS 5 forgets its digitiser's numbers at a reset, and would ask for them)
+				l->step = l->start && !l->pen ? USER : CALIBRATE;
 				break;
 			}
 			l->step = KEEP_DATE;
@@ -117,8 +118,18 @@ void palmLoaderNext(struct PalmLoader* l) {
 		case INTRODUCED:
 			// How far its introduction has come: to the end
 			memcpy(w + NUMBERS, (const uint8_t[]) { 1, 1, 0, 0, 4, 1, 0, 4 }, 8);
-			l->step = FIND;
+			l->step = TOUCHED;
 			CALL_(PrefSetAppPreferences, "lwwlwb", INTRODUCTION, 1, 1, l->at + NUMBERS, 8, 0);
+			return;
+		case TOUCHED:
+			// And what the digitiser's chip read at those two points, which it has from the touches themselves: it kept
+			// what it reads of no touch, and goes by that after a later reset
+			for (int i = 0; i < 8; i++) {
+				w[NUMBERS + i * 2] = (uint8_t) l->touches[i];
+				w[NUMBERS + i * 2 + 1] = (uint8_t) (l->touches[i] >> 8);
+			}
+			l->step = l->start ? USER : FIND;
+			CALL_(PrefSetAppPreferences, "lwwlwb", DIGITISER, 1, 1, l->at + NUMBERS, 16, 1);
 			return;
 		case USER:
 			// Whose Palm it is: the desktop's HotSync gives it that name before a first program is put in, so programs count on
@@ -328,7 +339,7 @@ void palmLoaderNext(struct PalmLoader* l) {
 				CALL_(SysUIAppSwitch, "wlwl", 0, l->ids[files->program], 0, 0);
 				return;
 			}
-			if (files->card) {
+			if (files->card || l->arm) {
 				// Not the introduction of a new machine: the launcher, which shows a card's programs
 				l->step = LAUNCHER;
 				memcpy(w + NAME, "Launcher", 9);

@@ -6,8 +6,11 @@
 //   LOG=n     prints the first n accesses to the chip (repeats of one from one place count once), and faults
 //   ONLY=call  prints all of one kind instead: call is what the system was asked while a game is put in
 //   LOGFROM=n from this instruction on
+//   KEEP=file its memory, as the core keeps it: gone on from when it is there, and written at the end after leaving the game
+//   SOUND=file what it plays, 48,000 stereo pairs a second
 //   PCS=1     where it is at each second
 #include "palm/files.h"
+#include "palm/keep.h"
 #include "t3/t3.h"
 
 #include <stdio.h>
@@ -100,6 +103,17 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "no state\n");
 		return 1;
 	}
+	bool resumed = false;
+	if (getenv("KEEP") && (f = fopen(getenv("KEEP"), "rb"))) {
+		size_t const most = 80 << 20;
+		uint8_t* const kept = malloc(most);
+		size_t const size = kept ? fread(kept, 1, most, f) : 0;
+		resumed = t3KeepRead(t3, kept, size, 1000 + (getenv("LATER") ? strtoull(getenv("LATER"), NULL, 0) : 0));
+		printf("kept: %zu bytes, %s\n", size, resumed ? "gone on from" : "refused");
+		free(kept);
+		fclose(f);
+	}
+	FILE* const sound = getenv("SOUND") ? fopen(getenv("SOUND"), "wb") : NULL;
 	// GAME=file puts its programs in and starts it
 	if (getenv("GAME") && (f = fopen(getenv("GAME"), "rb"))) {
 		static struct PalmFiles files;
@@ -121,13 +135,18 @@ int main(int argc, char** argv) {
 			free(data);
 			fclose(f);
 		}
-		printf("game: %d databases, program %d, refused %d\n", files.count, files.program, some ? getenv("LOAD") ? t3Start(t3, &files) : t3Install(t3, &files, getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0) : -2);
+		printf("game: %d databases, program %d, refused %d\n", files.count, files.program, some ? getenv("LOAD") || resumed ? t3Start(t3, &files) : t3Install(t3, &files, getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0) : -2);
+	}
+	// START=1 without a game: as the core starts one
+	if (getenv("START")) {
+		static const struct PalmFiles none = { .program = -1 };
+		printf("started: %d\n", resumed ? t3Start(t3, &none) : t3Install(t3, &none, 3881008470));
 	}
 	calledAt = getenv("CALLED") ? (uint32_t) strtoul(getenv("CALLED"), NULL, 16) : 0;
 	const char* input = getenv("INPUT");
 	int const frames = atoi(argv[2]);
 	for (int i = 0; i < frames; ++i) {
-		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, or a picture saved (+s)
+		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, the power button (o), the reset button (r), or a picture saved (+s)
 		// FLIP=1 mirrors the pen left to right, 2 top to bottom
 		while (input && *input && atoi(input) <= i) {
 			const char* const what = input + strspn(input, "0123456789");
@@ -138,6 +157,10 @@ int main(int argc, char** argv) {
 				char name[256];
 				snprintf(name, sizeof(name), "%.200s-%d.ppm", argc > 3 ? argv[3] : "shot", i);
 				save(t3, name);
+			} else if (what[1] == 'r') {
+				t3Button(t3);
+			} else if (what[1] == 'o') {
+				t3PowerButton(t3, down);
 			} else if (what[1] == 'k') {
 				t3Pin(t3, atoi(what + 2), !down);
 			} else {
@@ -155,8 +178,12 @@ int main(int argc, char** argv) {
 			t3->hook = called;
 			calledBack = false;
 		}
-		t3Run(t3, T3_CLOCK / 60);
-		t3->chip.soundCount = 0;
+		t3Run(t3, T3_FRAME);
+		static int16_t before[4], pairs[T3_PAIRS * 2];
+		t3Sound(t3, before, pairs);
+		if (sound) {
+			fwrite(pairs, sizeof(pairs), 1, sound);
+		}
 		if (getenv("PCS") && i % 60 == 0) {
 			printf("second %d pc %08x lr %08x cpsr %08x mmu %x%s%s\n", i / 60, t3->cpu.r[15], t3->cpu.r[14], t3->cpu.cpsr, t3->cp.control, t3->idle ? " idle" : "", t3->asleep ? " asleep" : "");
 		}
@@ -168,6 +195,27 @@ int main(int argc, char** argv) {
 		t3->chip.intPending, t3->chip.intMask, t3->chip.lcd[0]);
 	for (int i = 0; i < 16; ++i) {
 		printf("r%d %08x%c", i, t3->cpu.r[i], i % 8 == 7 ? '\n' : ' ');
+	}
+	if (sound) {
+		fclose(sound);
+	}
+	if (getenv("KEEP")) {
+		static struct PalmKeep keep;
+		t3Leave(t3);
+		if (argc > 3) {
+			char name[256];
+			snprintf(name, sizeof(name), "%.200s-left.ppm", argv[3]);
+			save(t3, name);
+		}
+		struct PalmKept const all = t3Kept(t3);
+		palmKeepAll(&keep, &all);
+		size_t size = 0;
+		uint8_t* const data = palmKeepFile(&keep, &all, 1000, &size);
+		f = fopen(getenv("KEEP"), "wb");
+		if (data && f && fwrite(data, 1, size, f) == size) {
+			printf("kept: %zu bytes written\n", size);
+		}
+		fclose(f);
 	}
 	if (getenv("SAVE") && state && (f = fopen(getenv("SAVE"), "wb"))) {
 		static const uint8_t nothing[4096];

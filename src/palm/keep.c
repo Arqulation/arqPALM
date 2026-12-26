@@ -7,9 +7,9 @@
 #include <string.h>
 #include <zlib.h>
 
-// The file, little-endian: "arqPALM1", the model (and from bit 8 its ROM's version), its number of pages, the clock's four bytes and its day, the host's
+// The file, little-endian: "arqPALM1", the model (and from bit 8 its ROM's version), its number of pages, the clock (8 bytes, as the machine has it), the host's
 // time (8 bytes); for each page its packed size (0 for one of zeros only) and those bytes; and the CRC-32 of it all.
-enum { HEAD = 32, MODEL = 8, COUNT = 12, CLOCK = 16, DAY = 20, NOW = 24 };
+enum { HEAD = 32, MODEL = 8, COUNT = 12, CLOCK = 16, NOW = 24 };
 static const char magic[8] = { 'a', 'r', 'q', 'P', 'A', 'L', 'M', '1' };
 
 static void put(uint8_t* p, uint64_t v, int bytes) {
@@ -28,8 +28,13 @@ static uint64_t get(const uint8_t* p, int bytes) {
 // An m515's system once found half of its memory here, and clears one of another size than it has: those are told apart
 static char edition(const struct Palm* palm) { return palm->model == PALM_M515 ? '2' : magic[7]; }
 
-static uint32_t machine(const struct Palm* palm) { return palm->model | (uint32_t) palm->version << 8; }
-static unsigned pages(const struct Palm* palm) { return palmModels[palm->model].ramSize / PALM_PAGE; }
+struct PalmKept palmKept(struct Palm* palm) {
+	struct PalmKept kept = { palm->ram, palmModels[palm->model].ramSize, palm->model | (uint32_t) palm->version << 8, edition(palm), { 0 } };
+	dbClockGet(&palm->m.db, kept.clock);
+	return kept;
+}
+
+static unsigned pages(const struct PalmKept* kept) { return kept->ramSize / PALM_PAGE; }
 
 void palmKeepFree(struct PalmKeep* keep) {
 	for (int i = 0; i < PALM_PAGES; i++) {
@@ -40,8 +45,8 @@ void palmKeepFree(struct PalmKeep* keep) {
 
 static bool empty(const uint8_t* page) { return !page[0] && !memcmp(page, page + 1, PALM_PAGE - 1); }
 
-static void look(struct PalmKeep* keep, const struct Palm* palm, unsigned n) {
-	const uint8_t* const page = palm->ram + n * PALM_PAGE;
+static void look(struct PalmKeep* keep, const struct PalmKept* kept, unsigned n) {
+	const uint8_t* const page = kept->ram + n * PALM_PAGE;
 	uint32_t const sum = (uint32_t) crc32(crc32(0, NULL, 0), page, PALM_PAGE);
 	if (keep->known && sum == keep->sum[n]) {
 		return;
@@ -67,9 +72,9 @@ static void look(struct PalmKeep* keep, const struct Palm* palm, unsigned n) {
 	keep->changed = keep->unsaved = true;
 }
 
-bool palmKeepStep(struct PalmKeep* keep, const struct Palm* palm) {
-	look(keep, palm, keep->at);
-	if (++keep->at < pages(palm)) {
+bool palmKeepStep(struct PalmKeep* keep, const struct PalmKept* kept) {
+	look(keep, kept, keep->at);
+	if (++keep->at < pages(kept)) {
 		return false;
 	}
 	// Any page may have changed after it was looked at. But if none had when it was, all of them are as they were
@@ -81,9 +86,9 @@ bool palmKeepStep(struct PalmKeep* keep, const struct Palm* palm) {
 	return together && keep->unsaved;
 }
 
-bool palmKeepAll(struct PalmKeep* keep, const struct Palm* palm) {
-	for (unsigned n = 0; n < pages(palm); n++) {
-		look(keep, palm, n);
+bool palmKeepAll(struct PalmKeep* keep, const struct PalmKept* kept) {
+	for (unsigned n = 0; n < pages(kept); n++) {
+		look(keep, kept, n);
 	}
 	keep->at = 0;
 	keep->known = true;
@@ -91,9 +96,9 @@ bool palmKeepAll(struct PalmKeep* keep, const struct Palm* palm) {
 	return keep->unsaved;
 }
 
-uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t now, size_t* size) {
+uint8_t* palmKeepFile(struct PalmKeep* keep, const struct PalmKept* kept, uint64_t now, size_t* size) {
 	size_t all = HEAD + 4;
-	for (unsigned n = 0; n < pages(palm); n++) {
+	for (unsigned n = 0; n < pages(kept); n++) {
 		all += 4 + keep->size[n];
 	}
 	uint8_t* const data = calloc(1, all);
@@ -101,13 +106,13 @@ uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t n
 		return NULL;
 	}
 	memcpy(data, magic, sizeof(magic));
-	data[7] = (uint8_t) edition(palm);
-	put(data + MODEL, machine(palm), 4);
-	put(data + COUNT, pages(palm), 4);
-	dbClockGet(&palm->m.db, data + CLOCK);
+	data[7] = (uint8_t) kept->edition;
+	put(data + MODEL, kept->machine, 4);
+	put(data + COUNT, pages(kept), 4);
+	memcpy(data + CLOCK, kept->clock, PALM_CLOCK);
 	put(data + NOW, now, 8);
 	uint8_t* p = data + HEAD;
-	for (unsigned n = 0; n < pages(palm); n++) {
+	for (unsigned n = 0; n < pages(kept); n++) {
 		put(p, keep->size[n], 4);
 		if (keep->size[n]) {
 			memcpy(p + 4, keep->packed[n], keep->size[n]);
@@ -120,17 +125,17 @@ uint8_t* palmKeepFile(struct PalmKeep* keep, const struct Palm* palm, uint64_t n
 	return data;
 }
 
-bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t now) {
-	if (size < HEAD + 4 || size > UINT32_MAX || memcmp(data, magic, sizeof(magic) - 1) || data[7] != edition(palm) || get(data + MODEL, 4) != machine(palm) ||
-		get(data + COUNT, 4) != pages(palm) || get(data + size - 4, 4) != crc32(crc32(0, NULL, 0), data, (uInt) (size - 4))) {
+bool palmKeepTake(struct PalmKept* kept, const uint8_t* data, size_t size, uint64_t now, uint64_t* ago) {
+	if (size < HEAD + 4 || size > UINT32_MAX || memcmp(data, magic, sizeof(magic) - 1) || data[7] != (uint8_t) kept->edition ||
+		get(data + MODEL, 4) != kept->machine || get(data + COUNT, 4) != pages(kept) ||
+		get(data + size - 4, 4) != crc32(crc32(0, NULL, 0), data, (uInt) (size - 4))) {
 		return false;
 	}
-	uint32_t const ramSize = palmModels[palm->model].ramSize;
-	uint8_t* const ram = calloc(1, ramSize);
+	uint8_t* const ram = calloc(1, kept->ramSize);
 	size_t at = HEAD;
 	size_t const end = size - 4;
 	bool good = ram != NULL;
-	for (unsigned n = 0; good && n < pages(palm); n++) {
+	for (unsigned n = 0; good && n < pages(kept); n++) {
 		size_t const packed = end - at >= 4 ? (size_t) get(data + at, 4) : SIZE_MAX;
 		good = packed != SIZE_MAX && packed <= end - at - 4;
 		if (good && packed) {
@@ -141,13 +146,24 @@ bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t 
 	}
 	if (good) {
 		uint64_t const then = get(data + NOW, 8);
-		memcpy(palm->ram, ram, ramSize);
-		palmForgetPlaces(palm);
-		dbClockSet(&palm->m.db, data + CLOCK, now > then ? now - then : 0);
-		palmReset(palm);
+		memcpy(kept->ram, ram, kept->ramSize);
+		memcpy(kept->clock, data + CLOCK, PALM_CLOCK);
+		*ago = now > then ? now - then : 0;
 	}
 	free(ram);
 	return good;
+}
+
+bool palmKeepRead(struct Palm* palm, const uint8_t* data, size_t size, uint64_t now) {
+	struct PalmKept kept = palmKept(palm);
+	uint64_t ago = 0;
+	if (!palmKeepTake(&kept, data, size, now, &ago)) {
+		return false;
+	}
+	palmForgetPlaces(palm);
+	dbClockSet(&palm->m.db, kept.clock, ago);
+	palmReset(palm);
+	return true;
 }
 
 void palmLeave(struct Palm* palm) {

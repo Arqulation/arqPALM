@@ -503,7 +503,7 @@ void t3Reset(struct T3* t3) {
 }
 
 // Everything that changes, field by field but for the RAM at the end: no host pointers
-static const char stateMark[8] = "arqT3 1";
+static const char stateMark[8] = "arqT3 2";
 enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 };
 
 size_t t3StateSize(void) { return sizeof(stateMark) + STATE_REST + T3_RAM_SIZE; }

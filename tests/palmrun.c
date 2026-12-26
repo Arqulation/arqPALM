@@ -334,8 +334,9 @@ int main(int argc, char** argv) {
 		static struct PalmKeep keep;
 		size_t kept = 0;
 		palmLeave(&palm);
-		palmKeepAll(&keep, &palm);
-		uint8_t* const memory = palmKeepFile(&keep, &palm, 1000, &kept);
+		struct PalmKept const all = palmKept(&palm);
+		palmKeepAll(&keep, &all);
+		uint8_t* const memory = palmKeepFile(&keep, &all, 1000, &kept);
 		if (memory && (f = fopen(getenv("KEEP"), "wb"))) {
 			fwrite(memory, 1, kept, f);
 			fclose(f);

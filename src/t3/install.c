@@ -123,12 +123,14 @@ static void hooked(struct T3* t3, bool first) {
 static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, bool start) {
 	// Its pen read at two of the targets of its own calibration, by the numbers it starts with
 	static const uint16_t pen[8] = { 9, 11, 146, 140, 14, 14, 146, 146 };
+	static const uint16_t touches[8] = { 3516, 3611, 19, 23, 585, 1657, 293, 281 };
 	struct T3Install in;
 	memset(&in, 0, sizeof(in));
 	in.l.files = files;
 	in.l.start = start;
 	in.l.time = time;
 	in.l.pen = pen;
+	in.l.touches = touches;
 	in.l.arm = true;
 	in.l.ram = t3->ram;
 	in.l.ramSize = T3_RAM_SIZE;
@@ -143,7 +145,7 @@ static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, boo
 			done = in.l.calls;
 			frame = 0;
 		}
-		t3Run(t3, T3_CLOCK / 60);
+		t3Run(t3, T3_FRAME);
 		t3->chip.soundCount = 0;
 	}
 	if (t3->hook) {
