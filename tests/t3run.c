@@ -16,6 +16,22 @@ static long logs;
 static uint64_t logFrom;
 static uint32_t seen[4096][3];
 
+static void save(struct T3* t3, const char* name) {
+	FILE* const f = fopen(name, "wb");
+	if (!f) {
+		return;
+	}
+	t3Draw(t3);
+	fprintf(f, "P6\n%d %d\n255\n", T3_WIDTH, T3_HEIGHT);
+	for (int i = 0; i < T3_WIDTH * T3_HEIGHT; ++i) {
+		uint16_t const p = t3->picture[i];
+		fputc((p >> 11) * 255 / 31, f);
+		fputc((p >> 5 & 63) * 255 / 63, f);
+		fputc((p & 31) * 255 / 31, f);
+	}
+	fclose(f);
+}
+
 static void say(struct T3* t3, const char* what, uint32_t address, uint32_t value) {
 	uint32_t const pc = t3->cpu.r[15];
 	uint32_t* const s = seen[(address * 31 + pc * 7 + (uint8_t) *what) >> 2 & 4095];
@@ -42,29 +58,53 @@ int main(int argc, char** argv) {
 	logs = getenv("LOG") ? atol(getenv("LOG")) : 0;
 	logFrom = getenv("LOGFROM") ? strtoull(getenv("LOGFROM"), NULL, 0) : 0;
 	t3->log = logs ? say : NULL;
+	if (getenv("BATTERY")) {
+		t3->chip.codec.battery = (uint16_t) strtoul(getenv("BATTERY"), NULL, 0);
+	}
+	if (getenv("AUX")) {
+		t3->chip.codec.aux = (uint16_t) strtoul(getenv("AUX"), NULL, 0);
+	}
+	int const flip = getenv("FLIP") ? atoi(getenv("FLIP")) : 0;
+	const char* input = getenv("INPUT");
 	int const frames = atoi(argv[2]);
 	for (int i = 0; i < frames; ++i) {
+		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, or a picture saved (+s)
+		// FLIP=1 mirrors the pen left to right, 2 top to bottom
+		while (input && *input && atoi(input) <= i) {
+			const char* const what = input + strspn(input, "0123456789");
+			bool const down = *what == '+';
+			if (what[1] == 'b') {
+				t3Buttons(t3, down ? 1u << atoi(what + 2) : 0);
+			} else if (what[1] == 's') {
+				char name[256];
+				snprintf(name, sizeof(name), "%.200s-%d.ppm", argc > 3 ? argv[3] : "shot", i);
+				save(t3, name);
+			} else if (what[1] == 'k') {
+				t3Pin(t3, atoi(what + 2), !down);
+			} else {
+				int x = 0, y = 0;
+				sscanf(what + 2, "%d,%d", &x, &y);
+				t3Pen(t3, down, flip & 1 ? T3_WIDTH - 1 - x : x, flip & 2 ? T3_HEIGHT - 1 - y : y);
+			}
+			input = what + strcspn(what, " ");
+			input += strspn(input, " ");
+		}
 		t3Run(t3, T3_CLOCK / 60);
 		t3->chip.soundCount = 0;
 		if (getenv("PCS") && i % 60 == 0) {
 			printf("second %d pc %08x lr %08x cpsr %08x mmu %x%s%s\n", i / 60, t3->cpu.r[15], t3->cpu.r[14], t3->cpu.cpsr, t3->cp.control, t3->idle ? " idle" : "", t3->asleep ? " asleep" : "");
 		}
 	}
+	for (int i = 0; i < 3; ++i) {
+		printf("pins %d: levels in %08x out %08x direction %08x rising %08x falling %08x edges %08x\n", i, t3->chip.pinIn[i], t3->chip.pinOut[i], t3->chip.pinDirection[i], t3->chip.pinRising[i], t3->chip.pinFalling[i], t3->chip.pinEdge[i]);
+	}
 	printf("end pc %08x cpsr %08x table %08x instructions %llu pending %08x mask %08x lcd %08x\n", t3->cpu.r[15], t3->cpu.cpsr, t3->cp.table, (unsigned long long) t3->instructions,
 		t3->chip.intPending, t3->chip.intMask, t3->chip.lcd[0]);
 	for (int i = 0; i < 16; ++i) {
 		printf("r%d %08x%c", i, t3->cpu.r[i], i % 8 == 7 ? '\n' : ' ');
 	}
-	t3Draw(t3);
-	if (argc > 3 && (f = fopen(argv[3], "wb"))) {
-		fprintf(f, "P6\n%d %d\n255\n", T3_WIDTH, T3_HEIGHT);
-		for (int i = 0; i < T3_WIDTH * T3_HEIGHT; ++i) {
-			uint16_t const p = t3->picture[i];
-			fputc((p >> 11) * 255 / 31, f);
-			fputc((p >> 5 & 63) * 255 / 63, f);
-			fputc((p & 31) * 255 / 31, f);
-		}
-		fclose(f);
+	if (argc > 3) {
+		save(t3, argv[3]);
 	}
 	t3Destroy(t3);
 	free(rom);

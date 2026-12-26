@@ -22,7 +22,20 @@ void t3Interrupt(struct T3* t3, int number, bool on) {
 	}
 }
 
-static uint32_t pinLevels(const struct T3Chip* c, int bank) { return (c->pinOut[bank] & c->pinDirection[bank]) | (c->pinIn[bank] & ~c->pinDirection[bank]); }
+// The buttons: a pressed one joins its row to its column, and columns are high unless a row pulls them low
+static const uint8_t buttonRows[T3_ROWS] = { 33, 19, 20, 21, 22 };
+static const uint8_t buttonColumns[T3_COLUMNS] = { 0, 10, 11 };
+
+static uint32_t pinLevels(const struct T3Chip* c, int bank) {
+	uint32_t in = c->pinIn[bank];
+	for (int i = 0; c->buttons >> i && bank == 0; ++i) {
+		int const row = buttonRows[i / T3_COLUMNS];
+		if ((c->buttons >> i & 1) && (c->pinDirection[row >> 5] & ~c->pinOut[row >> 5]) >> (row & 31) & 1) {
+			in &= ~(1u << buttonColumns[i % T3_COLUMNS]);
+		}
+	}
+	return (c->pinOut[bank] & c->pinDirection[bank]) | (in & ~c->pinDirection[bank]);
+}
 
 static void pinInterrupts(struct T3* t3) {
 	struct T3Chip* const c = &t3->chip;
@@ -32,7 +45,7 @@ static void pinInterrupts(struct T3* t3) {
 }
 
 // What this machine has on its pins
-enum { PIN_CODEC_SELECT = 24 };
+enum { PIN_CODEC_SELECT = 24, PIN_PEN = 37 };
 
 static void pinsMoved(struct T3* t3, int bank, uint32_t before) {
 	struct T3Chip* const c = &t3->chip;
@@ -51,8 +64,21 @@ void t3Pin(struct T3* t3, int pin, bool high) {
 	pinsMoved(t3, pin >> 5, before);
 }
 
+void t3Buttons(struct T3* t3, uint32_t down) {
+	uint32_t const before = pinLevels(&t3->chip, 0);
+	t3->chip.buttons = down;
+	pinsMoved(t3, 0, before);
+}
+
 static struct T3DmaChannel* soundChannel(struct T3Chip*);
 static void soundRun(struct T3*, uint32_t ticks);
+
+void t3Pen(struct T3* t3, bool down, int x, int y) {
+	struct T3Chip* const c = &t3->chip;
+	// Its readings fall to the right and downwards
+	t3CodecPen(&c->codec, down, (uint16_t) (3800 - x * 3500 / T3_WIDTH), (uint16_t) (3800 - y * 3500 / T3_HEIGHT));
+	t3Pin(t3, PIN_PEN, !down);
+}
 
 static void timerInterrupts(struct T3* t3) {
 	for (int i = 0; i < 4; ++i) {
@@ -558,7 +584,7 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 		break;
 	case 0x40e: {
 		unsigned const bank = (r >> 2) % 3;
-		uint32_t const before = pinLevels(c, bank);
+		uint32_t const before = pinLevels(c, bank), columns = pinLevels(c, 0);
 		if (r >= 0x54 && r < 0x6c) {
 			c->pinFunction[(r - 0x54) >> 2] = value;
 			return;
@@ -577,6 +603,10 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 			c->pinEdge[bank] &= ~value;
 		}
 		pinsMoved(t3, bank, before);
+		if (bank) {
+			// A row of buttons may be here
+			pinsMoved(t3, 0, columns);
+		}
 		return;
 	}
 	case 0x40f:
@@ -648,7 +678,8 @@ void t3ChipReset(struct T3* t3) {
 		t3->chip.dma[i].status = DMA_STOPPED;
 	}
 	t3CodecReset(&t3->chip.codec);
-	t3->chip.codec.battery = 0xc00;
+	// 4.1 volts through the chip's divider by 5, of its 2.5 volts
+	t3->chip.codec.battery = 0x540;
 	t3->chip.codec.aux = 0x800;
 }
 

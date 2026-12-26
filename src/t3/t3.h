@@ -22,6 +22,8 @@ enum {
 	T3_TLB = 1024,
 	T3_DECODED = 1 << 14,
 	T3_SOUND = 2048,
+	T3_ROWS = 5,
+	T3_COLUMNS = 3,
 };
 
 struct T3Cpu {
@@ -76,6 +78,8 @@ struct T3Chip {
 	struct T3Codec codec;
 	struct T3Serial serial;
 	struct T3Wire wire;
+	// One bit for each T3Button held
+	uint32_t buttons;
 	// Interrupt controller: what is asked for, let through, and sent to the fast interrupt
 	uint32_t intPending, intMask, intFast, intIdle;
 	// Pins: three registers of 32 each
@@ -152,7 +156,18 @@ uint32_t t3ChipRead(struct T3*, uint32_t physical, int size);
 void t3ChipWrite(struct T3*, uint32_t physical, uint32_t value, int size);
 uint32_t t3NextEvent(const struct T3*);
 void t3Interrupt(struct T3*, int number, bool on);
+// Row by row, as they are wired; the names are the system's own for what each reports
+enum T3Button {
+	T3_BUTTON_1 = 0, T3_BUTTON_UP = 1,
+	T3_BUTTON_2 = 3, T3_BUTTON_DOWN = 4,
+	T3_BUTTON_LEFT = 7, T3_BUTTON_4 = 8,
+	T3_BUTTON_RIGHT = 10, T3_BUTTON_3 = 11,
+	T3_BUTTON_MEMO = 12, T3_BUTTON_SELECT = 14,
+};
+void t3Buttons(struct T3*, uint32_t down);
 void t3Pin(struct T3*, int pin, bool high);
+// The stylus on the screen, in its dots
+void t3Pen(struct T3*, bool down, int x, int y);
 static inline bool t3Fast(const struct T3* t3) { return t3->chip.intPending & t3->chip.intMask & t3->chip.intFast; }
 static inline bool t3Irq(const struct T3* t3) { return t3->chip.intPending & t3->chip.intMask & ~t3->chip.intFast; }
 
