@@ -23,7 +23,8 @@ enum {
 enum {
 	MemHandleToLocalID = 0xa020, MemHandleLock = 0xa021, MemHandleUnlock = 0xa022, DmCreateDatabase = 0xa041, DmFindDatabase = 0xa045,
 	DmSetDatabaseInfo = 0xa047, DmOpenDatabase = 0xa049, DmCloseDatabase = 0xa04a, DmSetRecordInfo = 0xa051, DmNewRecord = 0xa055,
-	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysReset = 0xa08c, SysUIAppSwitch = 0xa0a7,
+	DmNewHandle = 0xa059, DmReleaseRecord = 0xa05e, DmFindResource = 0xa065, DmRemoveResource = 0xa06d, DmReleaseResource = 0xa061, DmNewResource = 0xa06c, SysReset = 0xa08c, SysUIAppSwitch = 0xa0a7,
+	DlkGetSyncInfo = 0xa2a9, PrefOpenPreferenceDBV10 = 0xa22b, PrefOpenPreferenceDB = 0xa2e0,
 	SysSetAutoOffTime = 0xa0c0, TimSetSeconds = 0xa0f6, TimHandleInterrupt = 0xa0fb, PenCalibrate = 0xa271,
 };
 
@@ -92,7 +93,7 @@ static void call(struct PalmLoader* l, uint16_t number, const char* kinds, const
 #define CALL_(number, kinds, ...) call(l, number, kinds, (const uint32_t[]) { __VA_ARGS__ })
 
 enum Step {
-	START, SET_CLOCK, KEEP_DATE, CALIBRATE, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
+	START, SET_CLOCK, KEEP_DATE, CALIBRATE, USER, USER_KNOWN, USER_OPENED, USER_FOUND, USER_REMOVED, USER_MADE, USER_LOCKED, USER_UNLOCKED, USER_RELEASED, FIND, FOUND, CREATED, KNOWN, OPENED, INFO_MADE, INFO_LOCKED, INFO_UNLOCKED, INFO_KNOWN, ITEM, ITEM_MADE, ITEM_LOCKED, ITEM_UNLOCKED,
 	ITEM_SET, CLOSED, ALL, LAUNCHER, STARTED, OVER,
 };
 
@@ -106,6 +107,16 @@ static bool copyIn(struct Palm* palm, uint32_t to, const struct PalmItem* item) 
 	}
 	memcpy(palm->ram + to, item->data, item->size);
 	return true;
+}
+
+// The system's record of its user, in its preferences: a version, when it last met a desktop, and at the end the lengths
+// of the name and of what was said then, and both. The first system's is shorter
+enum { USER_TYPE = 0x70737973 /* psys */, USER_ID = 4 };
+static bool firstSystem(const struct Palm* palm) { return palm->model == PALM_PILOT; }
+static struct PalmItem userRecord(bool first) {
+	static const uint8_t old[30] = { [21] = 5, [23] = 1, [24] = 'P', 'a', 'l', 'm' };
+	static const uint8_t later[48] = { [0] = 1, 2, [38] = 5, [41] = 1, [42] = 'P', 'a', 'l', 'm' };
+	return (struct PalmItem) { .data = first ? old : later, .size = first ? sizeof(old) : sizeof(later) };
 }
 
 // The system has done the last call: what it answered, and the next one
@@ -124,7 +135,7 @@ static void advance(struct Palm* palm) {
 		case SET_CLOCK:
 			// Before any game is there: every program is told of a new time, and some start playing whatever they are told
 			if (!palm->time || l->start) {
-				l->step = l->start ? FIND : CALIBRATE;
+				l->step = l->start ? USER : CALIBRATE;
 				break;
 			}
 			l->step = KEEP_DATE;
@@ -144,6 +155,68 @@ static void advance(struct Palm* palm) {
 			half(w + NUMBERS + 6, 252);
 			l->step = FIND;
 			CALL_(PenCalibrate, "llll", WINDOW + NUMBERS, WINDOW + NUMBERS + 4, WINDOW + NUMBERS, WINDOW + NUMBERS + 4);
+			return;
+		case USER:
+			// Whose Palm it is: the desktop's HotSync gives it that name before a first program is put in, so programs count on
+			// one, and some hang without. It is asked for, which also makes the system's record of it if there is none
+			memset(w + NAME, 0, 64);
+			l->step = USER_KNOWN;
+			CALL_(DlkGetSyncInfo, "llllll", 0, 0, 0, WINDOW + NAME, 0, 0);
+			return;
+		case USER_KNOWN:
+			if (w[NAME]) {
+				l->step = FIND;
+				break;
+			}
+			l->step = USER_OPENED;
+			if (firstSystem(palm)) {
+				CALL_(PrefOpenPreferenceDBV10, "", 0);
+			} else {
+				CALL_(PrefOpenPreferenceDB, "b", 0);
+			}
+			return;
+		case USER_OPENED:
+			l->database = pointer;
+			if (!pointer) {
+				l->step = FIND;
+				break;
+			}
+			l->step = USER_FOUND;
+			CALL_(DmFindResource, "llwl", l->database, USER_TYPE, USER_ID, 0);
+			return;
+		case USER_FOUND:
+			l->step = USER_REMOVED;
+			if ((result & 0xffff) != 0xffff) {
+				CALL_(DmRemoveResource, "lw", l->database, result & 0xffff);
+				return;
+			}
+			break;
+		case USER_REMOVED:
+			l->now = userRecord(firstSystem(palm));
+			l->step = USER_MADE;
+			CALL_(DmNewResource, "llwl", l->database, USER_TYPE, USER_ID, l->now.size);
+			return;
+		case USER_MADE:
+			l->handle = pointer;
+			if (!pointer) {
+				l->step = USER_RELEASED;
+				break;
+			}
+			l->step = USER_LOCKED;
+			CALL_(MemHandleLock, "l", l->handle);
+			return;
+		case USER_LOCKED:
+			copyIn(palm, pointer, &l->now);
+			l->step = USER_UNLOCKED;
+			CALL_(MemHandleUnlock, "l", l->handle);
+			return;
+		case USER_UNLOCKED:
+			l->step = USER_RELEASED;
+			CALL_(DmReleaseResource, "l", l->handle);
+			return;
+		case USER_RELEASED:
+			l->step = FIND;
+			CALL_(DmCloseDatabase, "l", l->database);
 			return;
 		case FIND:
 			if (!d) {
