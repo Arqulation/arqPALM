@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
 	int const frames = atoi(argv[2]);
 	for (int i = 0; i < frames; ++i) {
 		t3Run(t3, T3_CLOCK / 60);
+		t3->chip.soundCount = 0;
 		if (getenv("PCS") && i % 60 == 0) {
 			printf("second %d pc %08x lr %08x cpsr %08x mmu %x%s%s\n", i / 60, t3->cpu.r[15], t3->cpu.r[14], t3->cpu.cpsr, t3->cp.control, t3->idle ? " idle" : "", t3->asleep ? " asleep" : "");
 		}

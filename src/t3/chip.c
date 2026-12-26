@@ -51,6 +51,9 @@ void t3Pin(struct T3* t3, int pin, bool high) {
 	pinsMoved(t3, pin >> 5, before);
 }
 
+static struct T3DmaChannel* soundChannel(struct T3Chip*);
+static void soundRun(struct T3*, uint32_t ticks);
+
 static void timerInterrupts(struct T3* t3) {
 	for (int i = 0; i < 4; ++i) {
 		t3Interrupt(t3, T3_INT_TIMER0 + i, t3->chip.timerStatus >> i & 1);
@@ -71,7 +74,8 @@ uint32_t t3NextEvent(const struct T3* t3) {
 			next = wait;
 		}
 	}
-	return next;
+	// Sound's end is seen soon after it, also by an idle processor
+	return next > 512 && soundChannel((struct T3Chip*) c) ? 512 : next;
 }
 
 void t3ChipRun(struct T3* t3, uint32_t ticks) {
@@ -84,6 +88,7 @@ void t3ChipRun(struct T3* t3, uint32_t ticks) {
 	}
 	c->timer += ticks;
 	timerInterrupts(t3);
+	soundRun(t3, ticks);
 	c->rtcPart += ticks;
 	if (c->rtcPart >= T3_CLOCK) {
 		c->rtcPart -= T3_CLOCK;
@@ -107,46 +112,110 @@ static uint32_t readWord(struct T3* t3, uint32_t at) {
 	return v;
 }
 
-// Memory to memory at once; for a unit, when that unit is there to ask
+enum { DMA_RUN = 1u << 31, DMA_NO_FETCH = 1 << 30, DMA_STOPPED = 8, DMA_ENDED = 4, DMA_STARTED = 2, DMA_ERROR = 1 };
+enum { UNIT_SOUND = 0x40400080 };
+
+static void dmaInterrupts(struct T3* t3);
+
+static void dmaStop(struct T3* t3, struct T3DmaChannel* d, uint32_t why) {
+	d->status = (d->status & ~(uint32_t) DMA_RUN) | DMA_STOPPED | why;
+	d->going = false;
+	dmaInterrupts(t3);
+}
+
+static bool dmaFetch(struct T3* t3, struct T3DmaChannel* d) {
+	if (!(d->status & DMA_NO_FETCH)) {
+		if (d->descriptor & 1) {
+			dmaStop(t3, d, 0);
+			return false;
+		}
+		uint32_t const at = d->descriptor & ~15u;
+		d->descriptor = readWord(t3, at);
+		d->source = readWord(t3, at + 4);
+		d->target = readWord(t3, at + 8);
+		d->command = readWord(t3, at + 12);
+	}
+	d->going = true;
+	if (d->command & 1 << 22) {
+		d->status |= DMA_STARTED;
+	}
+	return true;
+}
+
+// A descriptor is done: the next, or the end
+static bool dmaNext(struct T3* t3, struct T3DmaChannel* d) {
+	if (d->command & 1 << 21) {
+		d->status |= DMA_ENDED;
+	}
+	if (d->status & DMA_NO_FETCH) {
+		dmaStop(t3, d, 0);
+		return false;
+	}
+	bool const more = dmaFetch(t3, d);
+	dmaInterrupts(t3);
+	return more;
+}
+
+// Memory to memory at once; for a unit, when that unit asks
 static void dmaStart(struct T3* t3, int channel) {
 	struct T3DmaChannel* const d = &t3->chip.dma[channel];
-	for (int guard = 0; guard < 4096; ++guard) {
-		if (!(d->status & 0x40000000)) {
-			if (d->descriptor & 1) {
-				break;
-			}
-			uint32_t const at = d->descriptor;
-			d->descriptor = readWord(t3, at);
-			d->source = readWord(t3, at + 4);
-			d->target = readWord(t3, at + 8);
-			d->command = readWord(t3, at + 12);
-		}
-		if (d->command & 0x30000000) {
-			say(t3, "dma for a unit", d->source, d->target);
-			return;
-		}
-		uint32_t length = d->command & 0x1fff;
-		for (; length; --length) {
+	if (!dmaFetch(t3, d)) {
+		return;
+	}
+	for (int guard = 0; guard < 4096 && !(d->command & 0x30000000); ++guard) {
+		for (; d->command & 0x1fff; --d->command) {
 			const uint8_t* const from = t3Memory(t3, d->source, false);
 			uint8_t* const to = t3Memory(t3, d->target, true);
 			if (!from || !to) {
-				d->status = (d->status & ~0x80000000u) | 9;
 				say(t3, "dma to nowhere", d->source, d->target);
+				dmaStop(t3, d, DMA_ERROR);
 				return;
 			}
 			*to = *from;
 			d->source += d->command >> 31;
 			d->target += d->command >> 30 & 1;
 		}
-		d->command &= ~0x1fffu;
-		if (d->command & 0x00200000) {
-			d->status |= 4;
-		}
-		if ((d->status & 0x40000000) || (d->descriptor & 1)) {
-			break;
+		if (!dmaNext(t3, d)) {
+			return;
 		}
 	}
-	d->status = (d->status & ~0x80000000u) | 8;
+	if (d->command & 0x30000000) {
+		say(t3, "dma for a unit", d->source, d->target);
+	}
+}
+
+// The sound port takes a pair of 16-bit samples 576000 / its divider times a second, from whichever channel feeds it
+static struct T3DmaChannel* soundChannel(struct T3Chip* c) {
+	for (int i = 0; i < 16; ++i) {
+		if ((c->dma[i].status & DMA_RUN) && c->dma[i].going && (c->dma[i].command & 1 << 28) && c->dma[i].target == UNIT_SOUND) {
+			return &c->dma[i];
+		}
+	}
+	return NULL;
+}
+
+static void soundRun(struct T3* t3, uint32_t ticks) {
+	struct T3Chip* const c = &t3->chip;
+	uint32_t const divider = c->plain[4][0x60 >> 2] & 0x7f;
+	uint32_t const wait = 32 * (divider ? divider : 26);
+	c->soundPart += ticks * 5;
+	while (c->soundPart >= wait) {
+		c->soundPart -= wait;
+		struct T3DmaChannel* const d = soundChannel(c);
+		uint32_t pair = 0;
+		if (d && (c->plain[4][0] & 1)) {
+			pair = readWord(t3, d->source);
+			d->source += 4;
+			uint32_t const length = d->command & 0x1fff;
+			d->command -= length > 4 ? 4 : length;
+			if (!(d->command & 0x1fff)) {
+				dmaNext(t3, d);
+			}
+		}
+		if (c->soundCount < T3_SOUND) {
+			c->sound[c->soundCount++] = pair;
+		}
+	}
 }
 
 static void dmaInterrupts(struct T3* t3) {
@@ -284,6 +353,12 @@ static uint32_t readUnit(struct T3* t3, uint32_t at) {
 		break;
 	case 0x410:
 		return serialRead(t3, r);
+	case 0x404:
+		// The sound port has room, and asks for more
+		if (r == 0x0c) {
+			return 9;
+		}
+		break;
 	case 0x403: {
 		const uint32_t* const w = wireRegister(&c->wire, r);
 		return w ? *w : r == 0x1680 ? 3 : 0;
@@ -386,13 +461,14 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 			struct T3DmaChannel* const d = &c->dma[r >> 2];
 			bool const was = d->status & 0x80000000;
 			d->status = (value & 0xe0000000) | (d->status & 0x10f & ~(value & 7));
-			if (value & 0x80000000) {
-				d->status &= ~8u;
+			if (value & DMA_RUN) {
+				d->status &= ~(uint32_t) DMA_STOPPED;
 				if (!was) {
 					dmaStart(t3, r >> 2);
 				}
 			} else {
-				d->status |= 8;
+				d->status |= DMA_STOPPED;
+				d->going = false;
 			}
 			dmaInterrupts(t3);
 			return;
@@ -568,6 +644,9 @@ void t3ChipReset(struct T3* t3) {
 	t3->chip.clocks[0] = 0x121;
 	t3->chip.clocks[1] = 0x17def;
 	memset(t3->chip.pinIn, 0xff, sizeof(t3->chip.pinIn));
+	for (int i = 0; i < 16; ++i) {
+		t3->chip.dma[i].status = DMA_STOPPED;
+	}
 	t3CodecReset(&t3->chip.codec);
 	t3->chip.codec.battery = 0xc00;
 	t3->chip.codec.aux = 0x800;

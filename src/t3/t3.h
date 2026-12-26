@@ -21,6 +21,7 @@ enum {
 	T3_PACE = 27,
 	T3_TLB = 1024,
 	T3_DECODED = 1 << 14,
+	T3_SOUND = 2048,
 };
 
 struct T3Cpu {
@@ -47,6 +48,7 @@ enum {
 
 struct T3DmaChannel {
 	uint32_t status, descriptor, source, target, command;
+	bool going;
 };
 
 // The touch and sound chip
@@ -86,6 +88,8 @@ struct T3Chip {
 	uint32_t dmaRequest[40];
 	uint32_t lcd[4], lcdFrame[2], lcdStatus, lcdBranch[2];
 	uint16_t palette[256];
+	// Sound since it was last taken: left in the low half
+	uint32_t sound[T3_SOUND], soundCount, soundPart;
 	struct { uint32_t descriptor, source, id, command; } lcdDma[2];
 	uint32_t memory[32];
 	// The units that only keep what is written, by their page
