@@ -14,6 +14,7 @@
 #include "card.h"
 #include "dragonball.h"
 #include "files.h"
+#include "loader.h"
 #include "mediaq.h"
 #include "sed1375.h"
 
@@ -90,17 +91,7 @@ struct PalmState {
 };
 
 // Putting a game into the running system (loader.c)
-enum { PALM_WINDOW = 0x60000000, PALM_WINDOW_SIZE = 0x400 };
-struct PalmLoader {
-	uint8_t window[PALM_WINDOW_SIZE];   // code and words the processor reads, where nothing else answers
-	const struct PalmFiles* files;
-	uint32_t ids[PALM_FILES_MOST];
-	int step, file, failed;
-	bool start;   // the program, once everything is in
-	uint32_t database, handle, info;
-	unsigned item, record, calls;
-	struct PalmItem now;
-};
+enum { PALM_WINDOW = 0x60000000 };
 
 enum { PALM_TOUCH = 12, PALM_PLACES = 8 };   // pages of 4 KB
 

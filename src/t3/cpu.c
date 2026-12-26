@@ -381,6 +381,13 @@ static void step(struct T3* t3, uint32_t* before) {
 	cpu->prefetch[1] = codeAt(t3, cpu->r[15], width);
 	if (__builtin_expect(opcode == (thumb ? NO_CODE & 0xffff : NO_CODE) || (thumb && opcode == (uint32_t) NO_CODE), 0)) {
 		uint32_t physical, status;
+		if (t3->hook && (address == t3->hookAt || address == t3->hookAt + 2)) {
+			// (as it was before this was come to)
+			cpu->r[15] = address + (uint32_t) width;
+			t3->hook(t3, address == t3->hookAt);
+			t3_stepRefetch(t3);
+			return;
+		}
 		if (!t3Translate(t3, address, false, privileged(t3), &physical, &status) || !t3Memory(t3, physical, false)) {
 			t3->cp.faultStatus = status;
 			if (t3->log) {

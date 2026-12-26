@@ -4,8 +4,10 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 // Runs the Tungsten T3 without a screen: t3run <rom> <frames of a 60th> [picture.ppm]
 //   LOG=n     prints the first n accesses to the chip (repeats of one from one place count once), and faults
+//   ONLY=call  prints all of one kind instead: call is what the system was asked while a game is put in
 //   LOGFROM=n from this instruction on
 //   PCS=1     where it is at each second
+#include "palm/files.h"
 #include "t3/t3.h"
 
 #include <stdio.h>
@@ -32,7 +34,33 @@ static void save(struct T3* t3, const char* name) {
 	fclose(f);
 }
 
+static const char* only;
+
+// CALLED=n: what a routine of the system is given each time, by its place in the ROM (hex): its 68000's stack
+static uint32_t calledAt;
+static uint8_t calledWas[4];
+static bool calledBack;
+static void called(struct T3* t3, bool first) {
+	if (first) {
+		uint32_t const stack = t3Peek(t3, t3->cpu.r[0] + 0x40, 4);
+		printf("called:");
+		for (int i = 0; i < 16; i += 4) {
+			uint32_t const at = __builtin_bswap32(t3Peek(t3, stack + (uint32_t) i, 4));
+			printf(" %08x (%08x)", at, at < T3_RAM_SIZE ? __builtin_bswap32(t3Peek(t3, at, 4)) : 0);
+		}
+		printf("\n");
+	}
+	memcpy(t3->rom + calledAt, calledWas, 4);
+	calledBack = true;
+}
+
 static void say(struct T3* t3, const char* what, uint32_t address, uint32_t value) {
+	if (only) {
+		if (!strcmp(what, only)) {
+			printf("%s %x = %08x\n", what, address, value);
+		}
+		return;
+	}
 	uint32_t const pc = t3->cpu.r[15];
 	uint32_t* const s = seen[(address * 31 + pc * 7 + (uint8_t) *what) >> 2 & 4095];
 	if (t3->instructions < logFrom || logs <= 0 || (s[0] == address && s[1] == pc && s[2] == (uint8_t) *what)) {
@@ -55,9 +83,10 @@ int main(int argc, char** argv) {
 	}
 	fclose(f);
 	struct T3* const t3 = t3Create(rom, T3_ROM_SIZE);
+	only = getenv("ONLY");
 	logs = getenv("LOG") ? atol(getenv("LOG")) : 0;
 	logFrom = getenv("LOGFROM") ? strtoull(getenv("LOGFROM"), NULL, 0) : 0;
-	t3->log = logs ? say : NULL;
+	t3->log = logs || only ? say : NULL;
 	if (getenv("BATTERY")) {
 		t3->chip.codec.battery = (uint16_t) strtoul(getenv("BATTERY"), NULL, 0);
 	}
@@ -71,6 +100,30 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "no state\n");
 		return 1;
 	}
+	// GAME=file puts its programs in and starts it
+	if (getenv("GAME") && (f = fopen(getenv("GAME"), "rb"))) {
+		static struct PalmFiles files;
+		fseek(f, 0, SEEK_END);
+		size_t const gameSize = (size_t) ftell(f);
+		rewind(f);
+		uint8_t* const game = malloc(gameSize);
+		bool const some = game && fread(game, 1, gameSize, f) == gameSize && palmFilesRead(&files, game, gameSize);
+		fclose(f);
+		// DATA=file has the rest of the game
+		if (getenv("DATA") && (f = fopen(getenv("DATA"), "rb"))) {
+			fseek(f, 0, SEEK_END);
+			size_t const more = (size_t) ftell(f);
+			rewind(f);
+			uint8_t* const data = malloc(more);
+			if (data && fread(data, 1, more, f) == more) {
+				palmFilesAdd(&files, data, more);
+			}
+			free(data);
+			fclose(f);
+		}
+		printf("game: %d databases, program %d, refused %d\n", files.count, files.program, some ? t3Install(t3, &files, 0) : -2);
+	}
+	calledAt = getenv("CALLED") ? (uint32_t) strtoul(getenv("CALLED"), NULL, 16) : 0;
 	const char* input = getenv("INPUT");
 	int const frames = atoi(argv[2]);
 	for (int i = 0; i < frames; ++i) {
@@ -94,6 +147,13 @@ int main(int argc, char** argv) {
 			}
 			input = what + strcspn(what, " ");
 			input += strspn(input, " ");
+		}
+		if (calledAt && (calledBack || !t3->hook)) {
+			memcpy(calledWas, t3->rom + calledAt, 4);
+			memcpy(t3->rom + calledAt, "\xf0\0\xf0", 4);
+			t3->hookAt = 0x20000000 + calledAt;
+			t3->hook = called;
+			calledBack = false;
 		}
 		t3Run(t3, T3_CLOCK / 60);
 		t3->chip.soundCount = 0;

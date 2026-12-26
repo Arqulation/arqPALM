@@ -24,6 +24,7 @@ enum {
 	T3_SOUND = 2048,
 	T3_ROWS = 5,
 	T3_COLUMNS = 3,
+	T3_NO_CODE = 0xf0,   // the low half of what is fetched where there is nothing
 };
 
 struct T3Cpu {
@@ -124,6 +125,10 @@ struct T3 {
 	bool codePrivileged;
 	void* fault;
 	struct Inst* decoded;
+	// While a game is put in: told when the code at an address of the ROM is come to, or the one after it (install.c)
+	void (*hook)(struct T3*, bool first);
+	uint32_t hookAt;
+	struct T3Install* install;
 	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
 	uint16_t picture[T3_WIDTH * T3_HEIGHT];
 };
@@ -137,6 +142,10 @@ void t3Draw(struct T3*);
 size_t t3StateSize(void);
 void t3SaveState(struct T3*, uint8_t* out);
 bool t3LoadState(struct T3*, const uint8_t* in, size_t size);
+
+// install.c: a game's databases put in, and it started; how many things were refused, -1 when no program asked for an event
+struct PalmFiles;
+int t3Install(struct T3*, const struct PalmFiles* files, uint32_t time);
 
 // cpu.c
 void t3CpuReset(struct T3*);
