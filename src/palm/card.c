@@ -34,7 +34,7 @@ uint32_t palmCardBlocks(const uint8_t* data, size_t size) {
 	return some ? blocks : 0;
 }
 
-static uint8_t crc7(const uint8_t* p, int bytes) {
+uint8_t palmCardCrc7(const uint8_t* p, int bytes) {
 	uint8_t crc = 0;
 	while (bytes--) {
 		uint8_t in = *p++;
@@ -107,7 +107,7 @@ static void block(struct PalmCard* card, const uint8_t* data, int bytes) {
 	more(card, (uint8_t) crc);
 }
 
-static void specific(uint8_t csd[16], uint32_t blocks) {
+void palmCardSpecific(uint8_t csd[16], uint32_t blocks) {
 	// Its size: a number of up to twelve bits, times 4 to 512 blocks
 	unsigned times = 0;
 	while (times < 7 && blocks > 4096u << (times + 2)) {
@@ -122,7 +122,12 @@ static void specific(uint8_t csd[16], uint32_t blocks) {
 	csd[8] |= (uint8_t) (size << 6);
 	csd[9] |= (uint8_t) (times >> 1);
 	csd[10] |= (uint8_t) (times << 7);
-	csd[15] = crc7(csd, 15);
+	csd[15] = palmCardCrc7(csd, 15);
+}
+
+void palmCardIdentity(uint8_t cid[16]) {
+	memcpy(cid, "\0PDCARDS\x10\0\0\0\1\0\x15", 15);   // no maker's; May 2001
+	cid[15] = palmCardCrc7(cid, 15);
 }
 
 static void obey(struct PalmCard* card, uint32_t blocks) {
@@ -180,13 +185,12 @@ static void obey(struct PalmCard* card, uint32_t blocks) {
 	}
 	switch (number) {
 	case 9:
-		specific(registers, blocks);
+		palmCardSpecific(registers, blocks);
 		answer(card, 0);
 		block(card, registers, 16);
 		return;
 	case 10:
-		memcpy(registers, "\0PDCARDS\x10\0\0\0\1\0\x15", 15);   // no maker's; May 2001
-		registers[15] = crc7(registers, 15);
+		palmCardIdentity(registers);
 		answer(card, 0);
 		block(card, registers, 16);
 		return;

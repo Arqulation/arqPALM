@@ -13,8 +13,8 @@
 enum { PAGE = 4096, PAGES = T3_RAM_SIZE / PAGE };
 
 struct Header { char name[8]; uint32_t mark, unused; };
-static const char stateName[8] = "arqT3 3";
-enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2, MEMORY_AT = sizeof(struct Header) + STATE_REST };
+static const char stateName[8] = "arqT3 4";
+enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 + sizeof(struct T3Slot), MEMORY_AT = sizeof(struct Header) + STATE_REST };
 
 size_t t3StateSize(void) { return MEMORY_AT + T3_RAM_SIZE + 4; }
 
@@ -35,6 +35,7 @@ static void parts(struct T3* t3, uint8_t* at, bool save) {
 	part(&at, &t3->left, 4, save);
 	part(&at, &t3->idle, 1, save);
 	part(&at, &t3->asleep, 1, save);
+	part(&at, &t3->slot, sizeof(t3->slot), save);
 }
 
 static void saveRest(const struct T3* t3, uint8_t* out, uint32_t mark) {
@@ -121,6 +122,7 @@ bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
 		t3ForgetPlaces(t3);
 	}
 	parts(t3, (uint8_t*) in + sizeof(struct Header), false);
+	t3SlotLoaded(t3);
 	t3ForgetPages(t3);
 	return true;
 }

@@ -602,8 +602,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 		if (palmFilesRead(&files, game->data, game->size)) {
 			addData(&files, game->path);
 		}
-		if (files.card && (t3 || !palmHasSlot(&palm))) {
-			arqLoadError(environ_cb, logger, "arqPALM", "it is a memory card, which goes into an m515, m505 or m130");
+		if (files.card && !t3 && !palmHasSlot(&palm)) {
+			arqLoadError(environ_cb, logger, "arqPALM", "it is a memory card, which goes into a Tungsten T3, m515, m505 or m130");
 			giveUp();
 			return false;
 		}
@@ -615,6 +615,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	if (!files.count) {
 		files.program = -1;
+	}
+	if (t3) {   // (in its slot before it starts)
+		t3->card = files.card;
+		t3->cardSize = files.cardSize;
 	}
 	bool const resumed = readKeep();
 	if ((t3 || someGame()) && !resumed) {

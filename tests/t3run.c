@@ -114,6 +114,21 @@ int main(int argc, char** argv) {
 		free(kept);
 		fclose(f);
 	}
+	// CARD=file is the image of a memory card, in a zip or not
+	static struct PalmFiles inserted;
+	if (getenv("CARD") && (f = fopen(getenv("CARD"), "rb"))) {
+		fseek(f, 0, SEEK_END);
+		size_t const cardSize = (size_t) ftell(f);
+		rewind(f);
+		uint8_t* const card = malloc(cardSize);
+		if (card && fread(card, 1, cardSize, f) == cardSize && palmFilesRead(&inserted, card, cardSize)) {
+			t3->card = inserted.card;
+			t3->cardSize = inserted.cardSize;
+		}
+		free(card);
+		fclose(f);
+		printf("card: %zu bytes\n", t3->cardSize);
+	}
 	FILE* const sound = getenv("SOUND") ? fopen(getenv("SOUND"), "wb") : NULL;
 	// GAME=file puts its programs in and starts it
 	if (getenv("GAME") && (f = fopen(getenv("GAME"), "rb"))) {

@@ -110,6 +110,9 @@ uint32_t t3NextEvent(const struct T3* t3) {
 
 void t3ChipRun(struct T3* t3, uint32_t ticks) {
 	struct T3Chip* const c = &t3->chip;
+	if (c->wire.leaving && --c->wire.leaving == 0) {
+		c->wire.status &= ~5u;
+	}
 	for (int i = 0; i < 4; ++i) {
 		uint32_t const wait = c->timerMatch[i] - c->timer;
 		if (wait && wait <= ticks && (c->timerEnable >> i & 1)) {
@@ -324,6 +327,7 @@ static void wireByte(struct T3* t3) {
 	struct T3Wire* const w = &t3->chip.wire;
 	uint32_t const c = w->control;
 	w->status &= ~2u;
+	w->leaving = 0;
 	if (c & 1) {
 		w->address = (uint8_t) w->data;
 		w->named = w->address & 1;
@@ -348,7 +352,7 @@ static void wireByte(struct T3* t3) {
 	}
 	say(t3, "wire", w->address, w->data);
 	if (c & 2) {
-		w->status &= ~5u;
+		w->leaving = 2;   // (the system looks that it is busy still once the last byte went)
 	}
 	w->control &= ~8u;
 	t3Interrupt(t3, T3_INT_I2C, (c & 0x100 && w->status & 0x40) || (c & 0x200 && w->status & 0x80) || (c & 0x400 && w->status & 0x400));
@@ -670,6 +674,11 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 }
 
 uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
+	if (physical >> 24 == 8) {   // (each of its registers is read once, as that changes some)
+		uint32_t const value = t3SlotRead(t3, physical) | (size == 4 ? (uint32_t) t3SlotRead(t3, physical + 2) << 16 : 0);
+		say(t3, "read", physical, value);
+		return size == 1 ? value >> (physical & 1) * 8 & 0xff : value;
+	}
 	uint32_t value = readUnit(t3, physical & ~3u) >> (physical & 3) * 8;
 	value = size == 4 ? value : value & ((1u << size * 8) - 1);
 	say(t3, "read", physical, value);
@@ -679,6 +688,13 @@ uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
 void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
 	value = size == 4 ? value : value & ((1u << size * 8) - 1);
 	say(t3, "write", physical, value);
+	if (physical >> 24 == 8) {
+		t3SlotWrite(t3, physical, (uint16_t) value);
+		if (size == 4) {
+			t3SlotWrite(t3, physical + 2, (uint16_t) (value >> 16));
+		}
+		return;
+	}
 	writeUnit(t3, physical & ~3u, value << (physical & 3) * 8);
 }
 
@@ -726,6 +742,7 @@ void t3ChipReset(struct T3* t3) {
 	for (int i = 0; i < 16; ++i) {
 		t3->chip.dma[i].status = DMA_STOPPED;
 	}
+	t3SlotReset(t3);
 	t3CodecReset(&t3->chip.codec);
 	// 4.1 volts through the chip's divider by 5, of its 2.5 volts
 	t3->chip.codec.battery = 0x540;

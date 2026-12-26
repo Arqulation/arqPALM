@@ -31,6 +31,10 @@ struct PalmCard {
 
 // How many blocks a card has, by its image; 0 when it isn't one
 uint32_t palmCardBlocks(const uint8_t* data, size_t size);
+// Its registers, for a slot of the other kind as well: who made it, and what it is
+void palmCardIdentity(uint8_t cid[16]);
+void palmCardSpecific(uint8_t csd[16], uint32_t blocks);
+uint8_t palmCardCrc7(const uint8_t* bytes, int count);
 void palmCardReset(struct PalmCard* card);
 // Some bits to it and as many from it
 uint16_t palmCardExchange(struct PalmCard* card, const uint8_t* data, size_t size, uint16_t out, unsigned bits);

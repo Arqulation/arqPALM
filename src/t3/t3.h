@@ -75,6 +75,7 @@ struct T3Wire {
 	bool named;
 	uint8_t power[32];
 	bool held;   // the power button, on the power chip
+	uint8_t leaving;   // for so many slices yet it is busy, with the end of a transfer
 };
 
 struct T3Chip {
@@ -101,6 +102,19 @@ struct T3Chip {
 	uint32_t memory[32];
 	// The units that only keep what is written, by their page
 	uint32_t plain[32][64];
+};
+
+// The memory card's slot (slot.c): its chip, and what the card is at
+struct T3Slot {
+	uint16_t command[3], control, pins, pinLets, index;
+	uint16_t indexed[16];
+	uint8_t written, events, lets;
+	uint8_t answer[17], answerAt, answerSize;
+	uint8_t cardState, registerSize;
+	bool special, stream;
+	uint8_t registers[64];
+	uint16_t blockLength, left;   // of the block it sends
+	uint32_t address, errors;
 };
 
 // A page last used: its address (another number for none), and where it is in the host's memory less that address
@@ -133,6 +147,7 @@ struct T3 {
 	struct T3Pages* pages;
 	struct T3Control cp;
 	struct T3Chip chip;
+	struct T3Slot slot;
 	uint64_t instructions;
 	bool idle;
 	bool asleep;
@@ -156,6 +171,9 @@ struct T3 {
 	void (*hook)(struct T3*, bool first);
 	uint32_t hookAt;
 	struct T3Install* install;
+	// The image of the card in its slot, the caller's
+	const uint8_t* card;
+	size_t cardSize;
 	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
 	uint16_t picture[T3_WIDTH * T3_HEIGHT];
 };
@@ -211,6 +229,13 @@ void t3CodecReset(struct T3Codec*);
 void t3CodecSelect(struct T3Codec*, bool selected);
 uint16_t t3CodecWord(struct T3Codec*, uint16_t word);
 void t3CodecPen(struct T3Codec*, bool down, uint16_t x, uint16_t y);
+
+// slot.c
+enum { T3_PIN_SLOT = 8 };   // (low when it has something to say)
+void t3SlotReset(struct T3*);
+void t3SlotLoaded(struct T3*);
+uint16_t t3SlotRead(struct T3*, uint32_t at);
+void t3SlotWrite(struct T3*, uint32_t at, uint16_t value);
 
 // chip.c
 void t3ChipReset(struct T3*);
