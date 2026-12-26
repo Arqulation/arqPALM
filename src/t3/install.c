@@ -8,6 +8,8 @@
 // calls: when a program asks for its next event, the routines for ours are run first, one after another, in its place.
 #include "t3.h"
 
+#include "jit.h"
+
 #include "palm/loader.h"
 
 #include <string.h>
@@ -94,6 +96,7 @@ static uint32_t findTable(const struct T3* t3) {
 
 static void hookOff(struct T3* t3) {
 	memcpy(t3->rom + EVT_ROUTINE, t3->install->was, 4);
+	t3JitFlush(t3);
 	t3->hook = NULL;
 }
 
@@ -177,6 +180,7 @@ static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, boo
 	in.l.ramSize = T3_RAM_SIZE;
 	memcpy(in.was, t3->rom + EVT_ROUTINE, 4);
 	setWord(t3->rom + EVT_ROUTINE, T3_NO_CODE | T3_NO_CODE << 16);
+	t3JitFlush(t3);
 	t3->install = &in;
 	t3->hookAt = ROM_AT + EVT_ROUTINE;
 	t3->hook = hooked;

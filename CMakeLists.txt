@@ -31,8 +31,14 @@ add_subdirectory(arqulators)
 
 add_library(arq_palm STATIC src/palm/palm.c src/palm/cpu.c src/palm/dragonball.c src/palm/s1d13706.c src/palm/sed1375.c src/palm/mediaq.c src/palm/card.c src/palm/strip.c src/palm/files.c src/palm/loader.c src/palm/steps.c src/palm/keep.c
 	src/t3/cpu.c src/t3/chip.c src/t3/codec.c src/t3/install.c src/t3/keep.c)
+# The T3's recompiler, where there is a backend for the host
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/a64/backend.c)
+else()
+	target_sources(arq_palm PRIVATE src/t3/nojit.c)
+endif()
 target_include_directories(arq_palm PUBLIC src)
-target_link_libraries(arq_palm PRIVATE arqulators-arm PUBLIC arqulators-m68k arqulators-common ZLIB::ZLIB)
+target_link_libraries(arq_palm PRIVATE arqulators-arm arqulators-emit PUBLIC arqulators-m68k arqulators-common ZLIB::ZLIB)
 target_compile_options(arq_palm PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)

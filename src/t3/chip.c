@@ -4,6 +4,8 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "t3.h"
 
+#include "jit.h"
+
 #include <string.h>
 
 // The units of Intel's PXA26x that the Tungsten T3's system uses
@@ -200,6 +202,9 @@ static void dmaStart(struct T3* t3, int channel) {
 				return;
 			}
 			*to = *from;
+			if (t3->codePages && t3->codePages[(to - t3->ram) >> 12]) {
+				t3JitWrote(t3, (uint32_t) (to - t3->ram), 1);
+			}
 			d->source += d->command >> 31;
 			d->target += d->command >> 30 & 1;
 		}

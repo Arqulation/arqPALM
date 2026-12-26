@@ -20,7 +20,7 @@ enum {
 	T3_CLOCK = 3686400,
 	T3_FRAME = T3_CLOCK / 60,
 	T3_PACE = 27,
-	T3_TLB = 1024,
+	T3_TLB = 512,
 	T3_DECODED = 1 << 14,
 	T3_SOUND = 2048,
 	T3_ROWS = 5,
@@ -103,30 +103,50 @@ struct T3Chip {
 	uint32_t plain[32][64];
 };
 
+// A page last used: its address (another number for none), and where it is in the host's memory less that address
 struct T3Page {
-	uint32_t tag;
+	uint64_t tag;
 	uint8_t* host;
 };
 
+enum { T3_PAGE_SETS = 4, T3_TAKEN = 256 };
+struct T3Pages {
+	// [privileged][writing]
+	struct T3Page page[2][2][T3_TLB];
+	// Which of them are taken, to forget them all; more than fit when all may be
+	uint16_t taken[T3_TAKEN];
+	unsigned takenCount;
+	uint32_t domains;
+	// How many of the pages with compiled code were found where they were, and when (jit.c)
+	uint32_t checked, checkedAt;
+};
+
 struct T3 {
+	// What compiled code uses comes first, in reach of its loads and stores
 	struct T3Cpu cpu;
+	// Instructions left in this slice
+	int32_t left;
+	// Where compiled code left for the interpreter
+	uintptr_t jitSite;
+	// The set of pages last used that goes with the domain register as it is: the system changes that thousands of times a
+	// second, among a few values
+	struct T3Pages* pages;
 	struct T3Control cp;
 	struct T3Chip chip;
 	uint64_t instructions;
-	// Instructions left in this slice, and in this tick of the timers
-	int32_t left;
 	bool idle;
 	bool asleep;
 	uint8_t* rom;
 	uint8_t* ram;
-	// Host pointers to pages last used: [privileged][writing]. A tag is the page's address and, below it, the stamp it was
-	// kept under: forgetting them all takes a new stamp
-	struct T3Page tlb[2][2][T3_TLB];
-	uint32_t stamp;
+	struct T3Pages pageSets[T3_PAGE_SETS];
+	int nextSet;
 	struct T3Page code;
 	bool codePrivileged;
 	void* fault;
 	struct Inst* decoded;
+	// The recompiler (jit.h), and which pages of RAM it has code from; NULL without
+	struct T3Jit* jit;
+	uint8_t* codePages;
 	// While a game is put in: told when the code at an address of the ROM is come to, or the one after it (install.c)
 	void (*hook)(struct T3*, bool first);
 	uint32_t hookAt;
@@ -168,6 +188,9 @@ void t3Leave(struct T3*);
 void t3CpuReset(struct T3*);
 void t3CpuRun(struct T3*, int32_t instructions);
 void t3ForgetPages(struct T3*);
+// A page of RAM, for writing
+void t3ForgetWrites(struct T3*, const uint8_t* host);
+void t3Refetch(struct T3*);
 bool t3Translate(struct T3*, uint32_t address, bool write, bool privileged, uint32_t* physical, uint32_t* status);
 uint8_t* t3Memory(struct T3*, uint32_t physical, bool write);
 uint32_t t3Peek(struct T3*, uint32_t address, int size);

@@ -4,6 +4,9 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "t3.h"
 
+#include "jit.h"
+#include "jit-internal.h"
+
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,13 +18,57 @@ enum { PAGE = 4096, NO_PAGE = 1 };
 enum { CONTROL_MMU = 1, CONTROL_ALIGN = 2, CONTROL_SYSTEM = 1 << 8, CONTROL_ROM = 1 << 9, CONTROL_VECTORS = 1 << 13 };
 // Stands in the pipeline for code that couldn't be fetched: it faults if it is reached
 enum { NO_CODE = 0xe7f000f0 };
+// The timers' count
+enum { TIMER = 0x40a00010 };
+
+static void forgetSet(struct T3* t3, struct T3Pages* set) {
+	struct T3Page* const pages = &set->page[0][0][0];
+	if (set->takenCount <= T3_TAKEN) {
+		for (unsigned i = 0; i < set->takenCount; ++i) {
+			pages[set->taken[i]].tag = NO_PAGE;
+		}
+	} else {
+		for (int i = 0; i < 4 * T3_TLB; ++i) {
+			pages[i].tag = NO_PAGE;
+		}
+	}
+	set->takenCount = 0;
+	set->domains = t3->cp.domains;
+}
 
 void t3ForgetPages(struct T3* t3) {
-	if (++t3->stamp >= PAGE) {
-		t3->stamp = 1;
-		memset(t3->tlb, 0, sizeof(t3->tlb));
+	for (int i = 0; i < T3_PAGE_SETS; ++i) {
+		forgetSet(t3, &t3->pageSets[i]);
 	}
+	t3->pages = &t3->pageSets[0];
 	t3->code.tag = NO_PAGE;
+	t3JitRemap(t3);
+}
+
+// The domain register was written: its set, or the one longest there
+static void useDomains(struct T3* t3) {
+	t3->code.tag = NO_PAGE;
+	for (int i = 0; i < T3_PAGE_SETS; ++i) {
+		if (t3->pageSets[i].domains == t3->cp.domains) {
+			t3->pages = &t3->pageSets[i];
+			return;
+		}
+	}
+	t3->nextSet = (t3->nextSet + 1) % T3_PAGE_SETS;
+	t3->pages = &t3->pageSets[t3->nextSet];
+	forgetSet(t3, t3->pages);
+	t3->pages->checked = 0;
+}
+
+void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
+	for (int p = 0; p < 2 * T3_PAGE_SETS; ++p) {
+		for (int i = 0; i < T3_TLB; ++i) {
+			struct T3Page* const page = &t3->pageSets[p / 2].page[p & 1][1][i];
+			if (page->tag != NO_PAGE && page->host + page->tag == host) {
+				page->tag = NO_PAGE;
+			}
+		}
+	}
 }
 
 // What stands at a physical address: memory, or NULL for the chip's registers and what isn't there
@@ -121,6 +168,46 @@ static __attribute__((noreturn, cold)) void dataFault(struct T3* t3, uint32_t ad
 	longjmp(*(jmp_buf*) t3->fault, 1);
 }
 
+uint8_t* t3WholePage(struct T3* t3, uint32_t address, bool write, bool privileged) {
+	uint32_t physical, other, status;
+	uint32_t const page = address & ~(PAGE - 1u);
+	if (!t3Translate(t3, page, write, privileged, &physical, &status)) {
+		return NULL;
+	}
+	// Quarters of a page may have rights of their own
+	for (uint32_t q = 1024; q < PAGE; q += 1024) {
+		if (!t3Translate(t3, page + q, write, privileged, &other, &status) || (other ^ physical) >> 12) {
+			return NULL;
+		}
+	}
+	return t3Memory(t3, physical & ~(PAGE - 1u), write);
+}
+
+static bool inRam(const struct T3* t3, const uint8_t* host) { return host >= t3->ram && host < t3->ram + T3_RAM_SIZE; }
+
+// Whether writes to a page of memory have to be looked at, as there is compiled code from it
+static bool watched(const struct T3* t3, const uint8_t* host) { return t3->codePages && inRam(t3, host) && t3->codePages[(host - t3->ram) >> 12]; }
+
+// Notes a page as last used, if all of it can be used alike
+static void keepPage(struct T3* t3, uint32_t address, bool write, bool privileged) {
+	uint8_t* const host = t3WholePage(t3, address, write, privileged);
+	if (!host || (write && watched(t3, host))) {
+		return;
+	}
+	uint32_t const page = address & ~(PAGE - 1u);
+	struct T3Pages* const set = t3->pages;
+	struct T3Page* const at = &set->page[privileged][write][page >> 12 & (T3_TLB - 1)];
+	if (at->tag == NO_PAGE) {
+		if (set->takenCount < T3_TAKEN) {
+			set->taken[set->takenCount] = (uint16_t) (at - &set->page[0][0][0]);
+		}
+		if (set->takenCount <= T3_TAKEN) {
+			++set->takenCount;
+		}
+	}
+	*at = (struct T3Page) { page, host - page };
+}
+
 // The page an address is in, or NULL when it is no plain memory: then *physical has where it is
 static uint8_t* findPage(struct T3* t3, uint32_t address, bool write, uint32_t* physical) {
 	bool const p = privileged(t3);
@@ -129,15 +216,8 @@ static uint8_t* findPage(struct T3* t3, uint32_t address, bool write, uint32_t* 
 		dataFault(t3, address, status);
 	}
 	uint8_t* const host = t3Memory(t3, *physical & ~(PAGE - 1u), write);
-	// Quarters of a page may have rights of their own, so only what holds for all of it is kept
 	if (host) {
-		uint32_t other;
-		for (uint32_t q = 0; q < PAGE; q += 1024) {
-			if (!t3Translate(t3, (address & ~(PAGE - 1u)) + q, write, p, &other, &status) || (other ^ *physical) >> 12) {
-				return host;
-			}
-		}
-		t3->tlb[p][write][address >> 12 & (T3_TLB - 1)] = (struct T3Page) { (address & ~(PAGE - 1u)) | t3->stamp, host };
+		keepPage(t3, address, write, p);
 	}
 	return host;
 }
@@ -165,32 +245,77 @@ static inline void checkAligned(struct T3* t3, uint32_t address, int size) {
 static inline uint32_t cpuRead(struct T3* t3, uint32_t address, int size, bool seq) {
 	checkAligned(t3, address, size);
 	address &= ~(size - 1u);
-	const struct T3Page* const page = &t3->tlb[privileged(t3)][0][address >> 12 & (T3_TLB - 1)];
-	const uint8_t* host = page->host;
-	if (page->tag != ((address & ~(PAGE - 1u)) | t3->stamp)) {
+	const struct T3Page* const page = &t3->pages->page[privileged(t3)][0][address >> 12 & (T3_TLB - 1)];
+	if (page->tag != (address & ~(PAGE - 1u))) {
 		uint32_t physical;
-		host = findPage(t3, address, false, &physical);
-		if (!host) {
-			return t3ChipRead(t3, physical, size);
-		}
+		const uint8_t* const host = findPage(t3, address, false, &physical);
+		return host ? loadHost(host + (address & (PAGE - 1)), size) : t3ChipRead(t3, physical, size);
 	}
-	return loadHost(host + (address & (PAGE - 1)), size);
+	return loadHost(page->host + address, size);
 }
 
 static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int size, bool seq) {
 	checkAligned(t3, address, size);
 	address &= ~(size - 1u);
-	const struct T3Page* const page = &t3->tlb[privileged(t3)][1][address >> 12 & (T3_TLB - 1)];
-	uint8_t* host = page->host;
-	if (page->tag != ((address & ~(PAGE - 1u)) | t3->stamp)) {
+	const struct T3Page* const page = &t3->pages->page[privileged(t3)][1][address >> 12 & (T3_TLB - 1)];
+	if (page->tag != (address & ~(PAGE - 1u))) {
 		uint32_t physical;
-		host = findPage(t3, address, true, &physical);
+		uint8_t* const host = findPage(t3, address, true, &physical);
 		if (!host) {
 			t3ChipWrite(t3, physical, value, size);
 			return;
 		}
+		memcpy(host + (address & (PAGE - 1)), &value, size);
+		if (watched(t3, host)) {
+			t3JitWrote(t3, (uint32_t) (host - t3->ram) + (address & (PAGE - 1)), (uint32_t) size);
+		}
+		return;
 	}
-	memcpy(host + (address & (PAGE - 1)), &value, size);
+	memcpy(page->host + address, &value, size);
+}
+
+uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSigned) {
+	uint32_t physical, status;
+	if ((address & (size - 1)) || !t3Translate(t3, address, false, privileged(t3), &physical, &status)) {
+		return 0;
+	}
+	if (physical == TIMER && size == 4) {
+		// Read over and over where the system waits; it is the same for the whole slice, and reading it changes nothing
+		return 1ull << 32 | t3ChipRead(t3, physical, 4);
+	}
+	const uint8_t* const host = t3Memory(t3, physical, false);
+	if (!host) {
+		return 0;
+	}
+	keepPage(t3, address, false, privileged(t3));
+	uint32_t value = loadHost(host, (int) size);
+	if (isSigned) {
+		value = size == 1 ? (uint32_t) (int8_t) value : (uint32_t) (int16_t) value;
+	}
+	return 1ull << 32 | value;
+}
+
+uint32_t t3JitStore(struct T3* t3, uint32_t address, uint32_t value, uint32_t size) {
+	uint32_t physical, status;
+	uint8_t* host;
+	if ((address & (size - 1)) || !t3Translate(t3, address, true, privileged(t3), &physical, &status) || !(host = t3Memory(t3, physical, true))) {
+		return 0;
+	}
+	if (watched(t3, host)) {
+		if (t3JitHolds(t3, (uint32_t) (host - t3->ram), size)) {
+			return 0;
+		}
+	} else {
+		keepPage(t3, address, true, privileged(t3));
+	}
+	memcpy(host, &value, size);
+	return 1;
+}
+
+uint8_t* t3JitProbe(struct T3* t3, uint32_t address, uint32_t write) {
+	keepPage(t3, address, write, privileged(t3));
+	const struct T3Page* const page = &t3->pages->page[privileged(t3)][write][address >> 12 & (T3_TLB - 1)];
+	return page->tag == (address & ~(PAGE - 1u)) ? page->host : NULL;
 }
 
 // Code, or NO_CODE where there is none
@@ -307,7 +432,7 @@ static bool cpWrite(struct T3* t3, uint32_t opcode, uint32_t value) {
 		break;
 	case 3:
 		cp->domains = value;
-		t3ForgetPages(t3);
+		useDomains(t3);
 		break;
 	case 5:
 		cp->faultStatus = value;
@@ -428,6 +553,7 @@ static void step(struct T3* t3, uint32_t* before) {
 void t3CpuRun(struct T3* t3, int32_t instructions) {
 	jmp_buf fault;
 	uint32_t before[16];
+	int32_t volatile steps = 0;
 	t3->fault = &fault;
 	t3->left = instructions;
 	if (setjmp(fault)) {
@@ -440,11 +566,27 @@ void t3CpuRun(struct T3* t3, int32_t instructions) {
 		t3_stepException(t3, MODE_ABORT, 0x10, address + 8);
 	}
 	while (t3->left > 0) {
+		// Compiled code while no interrupt is to be taken: none will be before the interpreter has run something
+		if (t3->jit && steps <= 0 && t3->cpu.irqMasked == !!(t3->cpu.cpsr & PSR_I) && !(t3Fast(t3) && !(t3->cpu.cpsr & PSR_F)) && !(t3Irq(t3) && !t3->cpu.irqMasked)) {
+			int32_t const was = t3->left;
+			steps = t3JitRun(t3);
+			t3->instructions += (uint32_t) (was - t3->left);
+			if (t3->left <= 0) {
+				break;
+			}
+		}
+		--steps;
 		--t3->left;
 		++t3->instructions;
 		step(t3, before);
 	}
 	t3->fault = NULL;
+}
+
+void t3Refetch(struct T3* t3) {
+	t3_stepRefetch(t3);
+	t3->cpu.irqMasked = t3->cpu.cpsr & PSR_I;
+	t3->cpu.fetchSeq = false;
 }
 
 void t3CpuReset(struct T3* t3) {
@@ -484,12 +626,17 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 	for (int i = 0; i < T3_DECODED; ++i) {
 		t3->decoded[i].address = NO_PAGE;
 	}
+	for (int i = 0; i < T3_PAGE_SETS; ++i) {
+		t3->pageSets[i].takenCount = T3_TAKEN + 1;
+	}
 	t3Reset(t3);
+	t3JitCreate(t3);
 	return t3;
 }
 
 void t3Destroy(struct T3* t3) {
 	if (t3) {
+		t3JitDestroy(t3);
 		free(t3->rom);
 		free(t3->ram);
 		free(t3->decoded);
@@ -498,6 +645,7 @@ void t3Destroy(struct T3* t3) {
 }
 
 void t3Reset(struct T3* t3) {
+	t3JitFlush(t3);
 	t3->idle = t3->asleep = false;
 	t3ChipReset(t3);
 	t3CpuReset(t3);
@@ -537,6 +685,13 @@ void t3SaveState(struct T3* t3, uint8_t* out) {
 bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
 	if (size != t3StateSize() || memcmp(in, stateMark, sizeof(stateMark))) {
 		return false;
+	}
+	// Compiled code stays where the state has the same memory
+	const uint8_t* const ram = in + size - T3_RAM_SIZE;
+	for (uint32_t at = 0; t3->codePages && at < T3_RAM_SIZE; at += PAGE) {
+		if (t3->codePages[at / PAGE] && memcmp(t3->ram + at, ram + at, PAGE)) {
+			t3JitWrote(t3, at, PAGE);
+		}
 	}
 	stateAll(t3, (uint8_t*) in + sizeof(stateMark), false);
 	t3ForgetPages(t3);
