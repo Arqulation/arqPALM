@@ -16,9 +16,41 @@ enum {
 	EVT_GET_EVENT = 0x11d, CALLS = 0x400,
 	EVT_ROUTINE = 0xe428a8,      // where in the ROM the routine for it is
 	ROM_AT = 0x20000000,
+	SYS_HANDLE_EVENT = 0x0a9, SYS_HANDLE_EVENT_ROUTINE = 0xe5435e, FILTER = 0x3ff00,
 	D0 = 0x04, A0 = 0x24, A7 = 0x40, REGISTERS = 0x44,   // in the 68000's block
 	BELOW = 0x80,                // room left under its stack before the window
 	LONGEST = 1800,              // frames without another call
+};
+
+// Under a game the four program buttons are the game's, as on the older machines (palm/loader.c): the system's
+// SysHandleEvent isn't given those the game leaves. This stands in a blank part of the ROM, and the table leads to it.
+static const uint32_t filter[] = {
+	0xe590c040,   // ldr ip, [r0, #64]          (its stack: the event's address, high byte first)
+	0xe5dc2000,   // ldrb r2, [ip]
+	0xe5dc3001,   // ldrb r3, [ip, #1]
+	0xe1832402,   // orr r2, r3, r2, lsl #8
+	0xe5dc3002,   // ldrb r3, [ip, #2]
+	0xe1832402,   // orr r2, r3, r2, lsl #8
+	0xe5dc3003,   // ldrb r3, [ip, #3]
+	0xe183c402,   // orr ip, r3, r2, lsl #8
+	0xe5dc2000,   // ldrb r2, [ip]              (the event: its kind)
+	0xe5dc3001,   // ldrb r3, [ip, #1]
+	0xe1832402,   // orr r2, r3, r2, lsl #8
+	0xe3520004,   // cmp r2, #4                 (keyDownEvent?)
+	0x05dc2008,   // ldrbeq r2, [ip, #8]        (hard1Chr to hard4Chr, 0x204 to 0x207)
+	0x03520002,   // cmpeq r2, #2
+	0x1a000008,   // bne onward
+	0xe5dc2009,   // ldrb r2, [ip, #9]
+	0xe2422004,   // sub r2, r2, #4
+	0xe3520003,   // cmp r2, #3
+	0x8a000004,   // bhi onward
+	0xe5dc200d,   // ldrb r2, [ip, #13]         (a button, not a character)
+	0xe3120008,   // tst r2, #8
+	0x13a02001,   // movne r2, #1               (done with)
+	0x15802004,   // strne r2, [r0, #4]
+	0x112fff1e,   // bxne lr
+	0xe51ff004,   // ldr pc, [pc, #-4]          (onward: the system's own)
+	ROM_AT + SYS_HANDLE_EVENT_ROUTINE + 1,
 };
 
 struct T3Install {
@@ -34,6 +66,12 @@ static uint32_t word(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static void setWord(uint8_t* p, uint32_t v) {
 	for (int i = 0; i < 4; ++i) {
 		p[i] = (uint8_t) (v >> i * 8);
+	}
+}
+
+void t3PrepareRom(uint8_t* rom) {
+	for (unsigned i = 0; i < sizeof(filter) / sizeof(*filter); ++i) {
+		setWord(rom + FILTER + i * 4, filter[i]);
 	}
 }
 
@@ -100,6 +138,9 @@ static void hooked(struct T3* t3, bool first) {
 	t3->cpu = in->cpu;
 	unsigned const count = palmHalf(w + PALM_COUNT);
 	if (count == 0xffff) {
+		if (l->start && l->files->program >= 0) {
+			setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + FILTER);
+		}
 		hookOff(t3);
 		return;
 	}

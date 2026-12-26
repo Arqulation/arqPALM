@@ -41,7 +41,7 @@ A mouse or a finger on the picture is the stylus too. While a game is in, the fo
 alone: one it has no use for doesn't leave it, as it would on a real Palm. The strip's Home button does.
 
 The Tungsten T3 has a pad with a left and a right of its own, and L is the button in its middle. Its program buttons are
-Calendar, Contacts, Tasks and Note Pad, and Select is Voice Memo.
+Calendar, Contacts, Tasks and Note Pad. Select is Voice Memo when no game is in.
 
 ## System ROMs
 

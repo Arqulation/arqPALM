@@ -153,6 +153,9 @@ int t3Install(struct T3*, const struct PalmFiles* files, uint32_t time);
 // The game of a system that has it already
 int t3Start(struct T3*, const struct PalmFiles* files);
 
+// What stands in a blank part of the ROM, so that a game keeps the program buttons
+void t3PrepareRom(uint8_t* rom);
+
 // keep.c: its memory from and to a file (palm/keep.h), and its ROM by its contents
 struct PalmKept;
 struct PalmKept t3Kept(struct T3*);

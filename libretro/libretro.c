@@ -190,7 +190,9 @@ static void readInput(void) {
 	if (t3) {
 		uint32_t held = 0;
 		for (int i = 0; i < T3_PAD; i++) {
-			held |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, t3Pad[i].id) ? 1u << t3Pad[i].button : 0;
+			// (Voice Memo would leave a game, which has no use for it)
+			bool const none = files.program >= 0 && t3Pad[i].button == T3_BUTTON_MEMO;
+			held |= !none && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, t3Pad[i].id) ? 1u << t3Pad[i].button : 0;
 		}
 		t3Buttons(t3, held);
 		t3PowerButton(t3, input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START));
