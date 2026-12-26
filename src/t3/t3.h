@@ -122,6 +122,11 @@ struct Mx1 {
 	struct Mx1Port port[4];
 	uint32_t rtc, rtcAlarm, rtcStatus, rtcEnabled, samples, samplePart;
 	uint32_t clocks[9];
+	// The two-wire bus and the small memory on it, which holds what each Zodiac was given in the factory
+	struct {
+		uint32_t control, status;
+		uint8_t data, phase, answered, at, memory[256];
+	} bus;
 	// The units that only keep what is written, by their page
 	uint32_t plain[64][64];
 };
@@ -131,6 +136,8 @@ enum { W4200_AT = 0x16000000, W4200_WINDOW = 0x1000000, W4200_MEMORY_AT = 40 << 
 struct W4200 {
 	uint32_t settings[64];
 	uint32_t registers[4096];
+	uint32_t card[128];   // its memory card part, which has no card yet
+	uint32_t beam;   // how far into its picture
 };
 
 // The memory card's slot (slot.c): its chip, and what the card is at
@@ -209,6 +216,7 @@ struct T3 {
 	size_t cardSize;
 	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
 	uint16_t picture[T3_WIDTH * T3_HEIGHT];
+	int width, height;   // of the picture: the Zodiac's lies on its side
 };
 
 struct T3* t3Create(const uint8_t* rom, size_t size);
@@ -279,10 +287,13 @@ uint32_t t3NextEvent(const struct T3*);
 void t3Interrupt(struct T3*, int number, bool on);
 // w4200.c, by what is in its window
 void w4200Reset(struct T3*);
+void w4200Draw(struct T3*);
+void w4200Run(struct T3*, uint32_t ticks);
 uint8_t* w4200Memory(struct T3*, uint32_t at);
 uint32_t w4200Read(struct T3*, uint32_t at);
 void w4200Write(struct T3*, uint32_t at, uint32_t value, uint32_t mask);
 // mx1.c
+void mx1NewMemory(struct T3* t3);
 void mx1Reset(struct T3*);
 uint8_t* mx1Memory(struct T3*, uint32_t physical, bool write);
 uint32_t mx1Read(struct T3*, uint32_t physical, int size);

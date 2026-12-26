@@ -768,6 +768,10 @@ void t3ChipReset(struct T3* t3) {
 
 // The picture the LCD unit's first channel reads: frames of dots by the palette or of 16 bits, and the palette in between
 void t3Draw(struct T3* t3) {
+	if (t3->zodiac) {
+		w4200Draw(t3);
+		return;
+	}
 	struct T3Chip* const c = &t3->chip;
 	uint32_t at = c->lcdDma[0].descriptor;
 	unsigned const depth = 1u << (c->lcd[3] >> 24 & 7);

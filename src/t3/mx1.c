@@ -173,6 +173,7 @@ void mx1Run(struct T3* t3, uint32_t ticks) {
 	struct Mx1* const m = &t3->mx1;
 	timerRun(t3, 0, ticks);
 	timerRun(t3, 1, ticks);
+	w4200Run(t3, ticks);
 	m->samplePart += ticks;
 	while (m->samplePart >= T3_CLOCK / 512) {
 		m->samplePart -= T3_CLOCK / 512;
@@ -203,6 +204,61 @@ static uint32_t timePart(uint32_t seconds, uint32_t at) {
 static uint32_t withPart(uint32_t seconds, uint32_t at, uint32_t value) {
 	uint32_t const day = at == 0x20 ? value & 0x1ff : seconds / 86400, minutes = at == 0 ? (value >> 8 & 31) * 60 + (value & 63) : seconds / 60 % 1440;
 	return day * 86400 + minutes * 60 + (at == 4 ? value & 63 : seconds % 60);
+}
+
+// The two-wire bus: bytes pass at once. Its memory takes its own address, a place in it, then bytes
+enum { BUS_REPEAT = 0x04, BUS_SEND = 0x10, BUS_MASTER = 0x20, BUS_ON = 0x80 };             // control
+enum { BUS_UNANSWERED = 0x01, BUS_PASSED = 0x02, BUS_BUSY = 0x20, BUS_COMPLETE = 0x80 };   // status
+enum { BUS_ADDRESS, BUS_PLACE, BUS_DATA };
+enum { BUS_MEMORY = 0xa0, BUS_MEMORY_PAGE = 16, BUS_SOURCE = 39 };
+
+static void busLine(struct T3* t3) {
+	source(t3, BUS_SOURCE, (t3->mx1.bus.control & 0x40) && (t3->mx1.bus.status & BUS_PASSED));
+}
+
+static void busControl(struct T3* t3, uint32_t value) {
+	struct Mx1* const m = &t3->mx1;
+	if ((value & ~m->bus.control & BUS_MASTER) || (value & BUS_REPEAT)) {
+		m->bus.status |= BUS_BUSY;
+		m->bus.phase = BUS_ADDRESS;
+	} else if (!(value & BUS_MASTER)) {
+		m->bus.status &= ~(uint32_t) BUS_BUSY;
+	}
+	m->bus.control = value & 0xf8;
+	busLine(t3);
+}
+
+static void busSend(struct T3* t3, uint8_t value) {
+	struct Mx1* const m = &t3->mx1;
+	uint32_t const sending = BUS_ON | BUS_MASTER | BUS_SEND;
+	if ((m->bus.control & sending) != sending) {
+		return;
+	}
+	if (m->bus.phase == BUS_ADDRESS) {
+		m->bus.answered = (value & 0xfe) == BUS_MEMORY;
+		m->bus.phase = value & 1 ? BUS_DATA : BUS_PLACE;
+	} else if (m->bus.phase == BUS_PLACE) {
+		m->bus.at = value;
+		m->bus.phase = BUS_DATA;
+	} else if (m->bus.answered) {
+		uint8_t const place = m->bus.at;
+		m->bus.memory[place] = value;
+		m->bus.at = (uint8_t) ((place & ~(BUS_MEMORY_PAGE - 1)) | ((place + 1) & (BUS_MEMORY_PAGE - 1)));
+	}
+	m->bus.status = (m->bus.status & ~(uint32_t) BUS_UNANSWERED) | BUS_PASSED | (m->bus.answered ? 0 : BUS_UNANSWERED);
+	busLine(t3);
+}
+
+// Reading a byte also fetches the next
+static uint8_t busTake(struct T3* t3) {
+	struct Mx1* const m = &t3->mx1;
+	uint8_t const value = m->bus.data;
+	if ((m->bus.control & (BUS_ON | BUS_MASTER | BUS_SEND)) == (BUS_ON | BUS_MASTER)) {
+		m->bus.data = m->bus.answered ? m->bus.memory[m->bus.at++] : 0xff;
+		m->bus.status |= BUS_PASSED;
+		busLine(t3);
+	}
+	return value;
 }
 
 static uint32_t readUnit(struct T3* t3, uint32_t at) {
@@ -262,6 +318,8 @@ static uint32_t readUnit(struct T3* t3, uint32_t at) {
 		default:
 			return offset < 0x40 ? 0 : *plainUnit(t3, at);
 		}
+	case 0x217:
+		return offset == 0x08 ? t3->mx1.bus.control : offset == 0x0c ? t3->mx1.bus.status : offset == 0x10 ? busTake(t3) : *plainUnit(t3, at);
 	case 0x21b:
 		if (offset == 0x804) {
 			return 0x00d4c01d;
@@ -405,6 +463,18 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 		}
 		rtcInterrupts(t3);
 		return;
+	case 0x217:
+		if (offset == 0x08) {
+			busControl(t3, value);
+		} else if (offset == 0x0c) {   // two of it are put out by writing 0
+			t3->mx1.bus.status &= value | ~0x12u;
+			busLine(t3);
+		} else if (offset == 0x10) {
+			busSend(t3, (uint8_t) value);
+		} else {
+			*plainUnit(t3, at) = value;
+		}
+		break;
 	case 0x21b:
 		if (offset < 0x24) {
 			// The bits that start the loops anew clear themselves
@@ -502,9 +572,22 @@ void mx1Write(struct T3* t3, uint32_t physical, uint32_t value, int size) {
 	writeUnit(t3, physical & ~3u, value << shift);
 }
 
+// What a Zodiac was given in the factory. The system compares one part with its own copy and starts over when they differ,
+// so that part comes from the ROM; the rest is as an unwritten memory has it, and the system then uses its own values
+void mx1NewMemory(struct T3* t3) {
+	enum { ROM_KEY = 0x7e75c, KEY = 0x50, RUN = 64 };   // the ROM has it packed: two runs, each after a byte that says so
+	memset(t3->mx1.bus.memory, 0xff, sizeof(t3->mx1.bus.memory));
+	memcpy(t3->mx1.bus.memory + KEY, t3->rom + ROM_KEY, RUN);
+	memcpy(t3->mx1.bus.memory + KEY + RUN, t3->rom + ROM_KEY + RUN + 1, RUN);
+}
+
 void mx1Reset(struct T3* t3) {
 	struct Mx1* const m = &t3->mx1;
+	uint8_t given[sizeof(m->bus.memory)];
+	memcpy(given, m->bus.memory, sizeof(given));
 	memset(m, 0, sizeof(*m));
+	memcpy(m->bus.memory, given, sizeof(given));
+	m->bus.status = BUS_COMPLETE | BUS_UNANSWERED;
 	m->clocks[0] = 0x0f00ac03;
 	m->clocks[1] = 0x003f1437;
 	m->clocks[3] = 0x043f1437;

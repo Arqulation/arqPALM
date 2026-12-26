@@ -28,7 +28,7 @@ static void save(struct T3* t3, const char* name) {
 		return;
 	}
 	t3Draw(t3);
-	fprintf(f, "P6\n%d %d\n255\n", T3_WIDTH, T3_HEIGHT);
+	fprintf(f, "P6\n%d %d\n255\n", t3->width ? t3->width : T3_WIDTH, t3->height ? t3->height : T3_HEIGHT);
 	for (int i = 0; i < T3_WIDTH * T3_HEIGHT; ++i) {
 		uint16_t const p = t3->picture[i];
 		fputc((p >> 11) * 255 / 31, f);

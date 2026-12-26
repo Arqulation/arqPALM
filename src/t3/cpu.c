@@ -691,6 +691,8 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 	t3->zodiac = size == ZODIAC_ROM_SIZE;
 	if (!t3->zodiac) {
 		t3PrepareRom(t3->rom);
+	} else {
+		mx1NewMemory(t3);
 	}
 	for (int i = 0; i < T3_DECODED; ++i) {
 		t3->decoded[i].address = NO_PAGE;
