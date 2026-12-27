@@ -172,23 +172,54 @@ static uint16_t blend(uint16_t over, uint16_t under, unsigned cover) {
 	return (uint16_t) out;
 }
 
+// Two dots mixed, by how much of the second in 32nds: the three colours are spread out so that each has room
+static uint32_t spread(uint16_t dot) { return (dot | (uint32_t) dot << 16) & 0x07e0f81f; }
+static uint16_t between(uint16_t a, uint16_t b, unsigned part) {
+	uint32_t const mixed = (spread(a) * (32 - part) + spread(b) * part) >> 5 & 0x07e0f81f;
+	return (uint16_t) (mixed | mixed >> 16);
+}
+
+// A smooth one mixes the four dots around each place, and nothing from beyond the last that a sharp one would show. (The chip's
+// own rounding is not known: it is taken to mix in 32nds, from the corner of the first dot)
 static void scale(struct T3* t3) {
 	struct W4200* const g = &t3->w4200;
 	uint32_t const from = *reg(g, SCALE_FROM), to = *reg(g, SCALE_TO), size = *reg(g, SCALE_SIZE), step = *reg(g, SCALE_STEP);
 	uint32_t const at = *reg(g, COVER_AT) & 0xfffffe, pitch = *reg(g, COVER_PITCH) & 0x3fff;
 	int const width = (int) (size >> 16 & 0xfff), height = (int) (size & 0xfff);
-	static uint16_t line[0x1000];
-	if (!(*reg(g, SCALE_HOW) & SCALE_SHARP)) {
-		say(t3, "unknown: smooth scale", *reg(g, SCALE_HOW), size);   // (drawn sharp)
+	bool const smooth = !(*reg(g, SCALE_HOW) & SCALE_SHARP);
+	uint32_t const across = step & 0xffff, down = step >> 16, firstX = (from >> 16) << 6, firstY = (from & 0xffff) << 6;
+	if (!width || !height) {
+		return;
 	}
+	uint32_t const left = firstX >> 8, right = (firstX + (uint32_t) (width - 1) * across) >> 8, bottom = (firstY + (uint32_t) (height - 1) * down) >> 8;
+	static uint16_t source[0x10000], rows[2][0x1000], line[0x1000];
+	uint32_t have[2] = { UINT32_MAX, UINT32_MAX };   // which lines of the source are in rows, made as wide as they will be
+	int const count = right - left < 0x10000 ? (int) (right - left) + 1 : 0x10000;
 	for (int row = 0; row < height; ++row) {
-		uint32_t const y = ((from & 0xffff) << 6) + (uint32_t) row * (step >> 16);
-		for (int i = 0; i < width; ++i) {
-			uint32_t const x = ((from >> 16) << 6) + (uint32_t) i * (step & 0xffff);
-			const uint8_t* const p = w4200Memory(t3, at + ((y >> 8) * pitch + (x >> 8)) * 2);
-			line[i] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+		uint32_t const y = firstY + (uint32_t) row * down, wanted[2] = { y >> 8, y >> 8 < bottom ? (y >> 8) + 1 : bottom };
+		unsigned const part = smooth ? y >> 3 & 31 : 0;
+		for (int k = 0; k < (part ? 2 : 1); ++k) {
+			uint32_t const which = wanted[k] & 1;
+			if (have[which] == wanted[k]) {
+				continue;
+			}
+			have[which] = wanted[k];
+			readLine(t3, at + (wanted[k] * pitch + left) * 2, count, source);
+			for (int i = 0; i < width; ++i) {
+				uint32_t const x = firstX + (uint32_t) i * across, dot = ((x >> 8) - left) & 0xffff;
+				unsigned const over = smooth && x >> 8 < right ? x >> 3 & 31 : 0;
+				rows[which][i] = over ? between(source[dot], source[(dot + 1) & 0xffff], over) : source[dot];
+			}
 		}
-		drawLineBy(t3, *reg(g, SCALE_OPERATION) >> 16 & 0xff, (int16_t) (to >> 16), (int16_t) to + row, width, line, NULL);
+		const uint16_t* out = rows[wanted[0] & 1];
+		if (part && wanted[0] != wanted[1]) {
+			const uint16_t* const next = rows[wanted[1] & 1];
+			for (int i = 0; i < width; ++i) {
+				line[i] = between(out[i], next[i], part);
+			}
+			out = line;
+		}
+		drawLineBy(t3, *reg(g, SCALE_OPERATION) >> 16 & 0xff, (int16_t) (to >> 16), (int16_t) to + row, width, out, NULL);
 	}
 }
 

@@ -68,4 +68,5 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] The Zodiac in the core: games, saves, states, the stick and the buttons, and the recompilers
 - [x] The Zodiac's second card slot, and a card made from the files that come with a game
 - [x] The Zodiac's first card slot, which is on its graphics chip (a card goes in the second; no option chooses the first yet)
-- [ ] The rest of its graphics chip: smooth scaling, its 3D side, whatever its own games use
+- [x] Its smooth scaling, which one of its own games stretches its picture with (how the chip rounds is not known)
+- [ ] The rest of its graphics chip: its 3D side, and whatever its own games use later on than their first 25 seconds
