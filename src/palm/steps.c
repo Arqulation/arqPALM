@@ -342,7 +342,7 @@ void palmLoaderNext(struct PalmLoader* l) {
 			if (files->card || l->arm) {
 				// Not the introduction of a new machine: the launcher, which shows a card's programs
 				l->step = LAUNCHER;
-				memcpy(w + NAME, "Launcher", 9);
+				strcpy((char*) w + NAME, l->launcher ? l->launcher : "Launcher");
 				CALL_(DmFindDatabase, "wl", 0, l->at + NAME);
 				return;
 			}

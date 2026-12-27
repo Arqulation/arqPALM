@@ -318,6 +318,7 @@ static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, boo
 	in.l.pen = place(t3)->pen;
 	in.l.setting = place(t3)->setting;
 	in.l.arm = true;
+	in.l.launcher = t3->zodiac ? "Canaveral" : NULL;
 	in.l.put = put;
 	in.l.machine = t3;
 	t3->cardCommands = 0;

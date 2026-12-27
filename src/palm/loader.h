@@ -23,6 +23,7 @@ struct PalmLoader {
 	uint32_t time;        // for its clock, or 0
 	bool first;           // the first system, whose record of its user is shorter
 	bool arm;             // Palm OS 5
+	const char* launcher;   // what its launcher is called, where that is not "Launcher"
 	// What the digitiser says at two points, and where they are, each x and y; NULL for the older machines'
 	const uint16_t* pen;
 	// And what else the system keeps of it: a program's settings
