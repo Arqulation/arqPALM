@@ -1,12 +1,13 @@
 # arqPALM
 
 An emulator of Palm OS handhelds, for ARM and x86 handhelds and desktops: a libretro core and a standalone app.
-It runs thirteen machines with their own system, puts a game in and starts it:
+It runs fourteen machines with their own system, puts a game in and starts it:
 
 - in colour: Palm m515, m505, m130 and IIIc;
 - in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000;
 - with an ARM processor and Palm OS 5: Palm Tungsten T3. It is new here. It is quick on ARM (64-bit and 32-bit) and x86-64
-  hosts, which have a recompiler for it; on others it needs a very fast device.
+  hosts, which have a recompiler for it; on others it needs a very fast device;
+- the Tapwave Zodiac, a console with Palm OS 5 and a stick, which has only just begun to work.
 
 Of the older ones the m515 runs the most. `docs/ROADMAP.md` has what is left.
 
@@ -44,6 +45,10 @@ alone: one it has no use for doesn't leave it, as it would on a real Palm. The s
 The Tungsten T3 has a pad with a left and a right of its own, and L is the button in its middle. Its program buttons are
 Calendar, Contacts, Tasks and Note Pad. Select is Voice Memo when no game is in.
 
+The Zodiac's own stick is the left stick or the pad, and L2 or L3 presses it. X, A, B and Y are its ring of four from the top
+round, L and R its triggers, Select its Function button. The right stick moves the stylus and R2 puts it down. R3 is Home when
+no game is in.
+
 ## System ROMs
 
 It needs the machine's system ROM in the system folder, or in a folder named `palm` in it. The file is known by its contents, so its name doesn't
@@ -55,6 +60,10 @@ When a machine has several, the options Palm OS Version and System Language pick
 system, which text in Japanese games needs. Each keeps a memory of its own.
 
 The Tungsten T3's is `palmos52-en-t3.rom`, the 16 MB of its whole flash. It has the one version.
+
+The Zodiac's is version 1.1, `Tapwave Zodiac (USA) (v1.1).rom`, of 8,192,000 bytes. Its screen has 256 or 65,536 colours and no
+fewer, so a few older games that ask for four greys stop with a message, as they do on a real one. Its system wants a
+signature in every program that uses its own features, and says so when there is none. Its card slots don't work here yet.
 
 The other machines' ROMs are known by the names MAME has them under; when one is missing, the message names it. The
 IIIc's early 3.5 ROM isn't enough by itself: it lacks the boot program that a real one has before it.
@@ -71,7 +80,7 @@ This makes `arq_palm_libretro.so`. `-DARQ_PALM_APP=ON` builds the app too.
 ## Testing
 
 - `palmrun` runs the machine without a screen and prints checksums (`tests/palmrun.c` lists what it can do).
-- `t3run` does the same for the Tungsten T3.
+- `t3run` does the same for the Tungsten T3 and the Zodiac.
 - `chiptest` and `cardtest` check the processor's own units and the memory card against their documents, with no ROM
   (`ctest` runs both).
 - `coretest` drives the libretro core and checks that save states replay exactly.

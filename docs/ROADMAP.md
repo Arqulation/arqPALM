@@ -64,4 +64,7 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] Save states quick enough for run-ahead: of the 64 MB only the pages written since are copied
 - [x] The recompiler for 32-bit ARM
 - [ ] Its speed measured on every handheld
-- [ ] The Zodiac
+- [x] The Zodiac to its launcher: the MX1's units, and the graphics chip, whose commands were worked out from what its driver sends
+- [x] The Zodiac in the core: games, saves, states, the stick and the buttons, and the recompilers
+- [ ] The Zodiac's card slots, where most of its own games have their data
+- [ ] The rest of its graphics chip: smooth scaling, its 3D side, whatever its own games use
