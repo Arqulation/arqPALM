@@ -715,6 +715,7 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 
 void t3Destroy(struct T3* t3) {
 	if (t3) {
+		palmDiskClose(&t3->card);
 		t3JitDestroy(t3);
 		free(t3->rom);
 		free(t3->ram);

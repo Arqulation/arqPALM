@@ -129,12 +129,11 @@ int main(int argc, char** argv) {
 		rewind(f);
 		uint8_t* const card = malloc(cardSize);
 		if (card && fread(card, 1, cardSize, f) == cardSize && palmFilesRead(&inserted, card, cardSize)) {
-			t3->card = inserted.card;
-			t3->cardSize = inserted.cardSize;
+			palmDiskOpen(&t3->card, inserted.card, inserted.cardSize);
 		}
 		free(card);
 		fclose(f);
-		printf("card: %zu bytes\n", t3->cardSize);
+		printf("card: %zu bytes\n", t3->card.size);
 	}
 	FILE* const sound = getenv("SOUND") ? fopen(getenv("SOUND"), "wb") : NULL;
 	// GAME=file puts its programs in and starts it
@@ -158,11 +157,10 @@ int main(int argc, char** argv) {
 			free(data);
 			fclose(f);
 		}
-		if (t3->zodiac && !t3->card) {
+		if (t3->zodiac && !t3->card.blocks) {
 			palmFilesMakeCard(&files);
-			t3->card = files.card;
-			t3->cardSize = files.cardSize;
-			for (int i = 0; t3->card && getenv("LOAD") && i < 240; ++i) {   // (a card that goes in ends what runs)
+			palmDiskOpen(&t3->card, files.card, files.cardSize);
+			for (int i = 0; t3->card.blocks && getenv("LOAD") && i < 240; ++i) {   // (a card that goes in ends what runs)
 				t3Run(t3, T3_FRAME);
 			}
 			if (files.card && getenv("CARDOUT") && (f = fopen(getenv("CARDOUT"), "wb"))) {

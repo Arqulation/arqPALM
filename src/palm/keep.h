@@ -8,13 +8,14 @@
 // kept as a file, packed page by page, so that nothing long has to be done at once while a game runs.
 #include "palm.h"
 
-// Pages of a machine, and the most any has: a Tungsten T3's 64 MB
-enum { PALM_PAGE = 0x10000, PALM_PAGES = 1024, PALM_CLOCK = 8 };
+// Pages of a machine, and the most any has: a Tungsten T3's 64 MB, and what was written to its card
+enum { PALM_PAGE = 0x10000, PALM_PAGES = 1024 + DISK_KEPT / 0x10000, PALM_CLOCK = 8 };
 
 // What is kept of a machine, whichever it is
 struct PalmKept {
 	uint8_t* ram;
 	uint32_t ramSize;
+	uint8_t* written;            // to its card, DISK_KEPT bytes; NULL without one
 	uint32_t machine;            // which one, and which ROM: another's memory isn't taken
 	char edition;                // of its memory in the file, '1' unless that once was another
 	uint8_t clock[PALM_CLOCK];   // as it has it

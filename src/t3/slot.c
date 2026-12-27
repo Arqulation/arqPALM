@@ -4,7 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 
 // The T3's memory card slot: a Winbond W86L488 on the chip's third memory bank, by what the system's driver does with it, and
-// behind it an SD card in the SD specification's own mode, of four data lines. The card is an image that is only read; the Zodiac's
+// behind it an SD card in the SD specification's own mode, of four data lines. What the card holds is a PalmDisk; the Zodiac's
 // slot has the same one (mx1.c).
 #include "t3.h"
 
@@ -18,27 +18,27 @@ enum { COMMAND = 0, CONTROL = 2, DATA = 4, EVENTS = 6, PINS = 8, PIN_EVENTS = 10
 enum { SETUP = 0, MODE = 1, FIFO = 8, IDENTITY = 10, REGISTERS = 16 };
 enum { CLOCK_ON = 0x10, RESETS = 0x60, HAS_ANSWER = 0x1000 };
 enum { TIMEOUT = 0x01, DATA_DONE = 0x40, ANSWERED = 0x80 };   // (in the high half, and what lets them interrupt in the low one)
-enum { CARD_IN = 0x0100, START_CLOCKS = 0x10 };
+enum { CARD_IN = 0x0100, UNLOCKED = 0x0200 /* its switch lets it be written */, START_CLOCKS = 0x10 };
 enum { FIFO_DATA = 0x8000, FIFO_DEPTH = 64 };
 
 // The card's own states, as its status has them
-enum { IDLE, READY, IDENTIFIED, STANDBY, TRANSFER, SENDING };
-enum { ILLEGAL = 1 << 22, WRITE_PROTECTED = 1 << 26, BAD_LENGTH = 1 << 29, MISPLACED = 1 << 30, BEYOND = 1u << 31, FOR_DATA = 1 << 8, SPECIAL = 1 << 5 };
+enum { IDLE, READY, IDENTIFIED, STANDBY, TRANSFER, SENDING, TAKING };
+enum { ILLEGAL = 1 << 22, FAILED = 1 << 19, BAD_LENGTH = 1 << 29, MISPLACED = 1 << 30, BEYOND = 1u << 31, FOR_DATA = 1 << 8, SPECIAL = 1 << 5 };
 enum { CARD_ADDRESS = 1 };
 
-static uint32_t blocksOf(const struct T3* t3) { return t3->card ? palmCardBlocks(t3->card, t3->cardSize) : 0; }
-
-static void cardReset(struct T3Slot* s) {
+static void cardReset(struct T3* t3) {
+	struct T3Slot* const s = &t3->slot;
 	s->cardState = IDLE;
 	s->special = s->stream = false;
 	s->errors = 0;
 	s->blockLength = CARD_BLOCK;
 	s->left = 0;
+	palmDiskStop(&t3->card);
 }
 
 void t3SlotReset(struct T3* t3) {
 	memset(&t3->slot, 0, sizeof(t3->slot));
-	cardReset(&t3->slot);
+	cardReset(t3);
 }
 
 void t3SlotLoaded(struct T3* t3) {
@@ -89,13 +89,13 @@ static void sendRegister(struct T3Slot* s, const uint8_t* bytes, unsigned size) 
 // What the card does with a command, and its answer if it has one; whether it was one that has none
 static bool obey(struct T3* t3, uint8_t number, uint32_t argument) {
 	struct T3Slot* const s = &t3->slot;
-	uint32_t const blocks = blocksOf(t3);
+	uint32_t const blocks = t3->card.blocks;
 	unsigned const state = s->cardState;
 	bool const special = s->special, mine = argument >> 16 == CARD_ADDRESS;
 	uint8_t bytes[64] = { 0 };
 	s->special = false;
 	if (number == 0) {
-		cardReset(s);
+		cardReset(t3);
 		return true;
 	}
 	if (special && number == 41 && state <= READY) {
@@ -115,6 +115,16 @@ static bool obey(struct T3* t3, uint8_t number, uint32_t argument) {
 		case 13:
 			answerWith(s, number, cardStatus(s, state) | SPECIAL);
 			sendRegister(s, bytes, 64);
+			return false;
+		case 22:   // how many blocks the last write got to it
+			for (int i = 0; i < 4; ++i) {
+				bytes[i] = (uint8_t) (t3->card.written->taken >> (24 - 8 * i));
+			}
+			answerWith(s, number, cardStatus(s, state) | SPECIAL);
+			sendRegister(s, bytes, 4);
+			return false;
+		case 23:   // how many will come
+			answerWith(s, number, cardStatus(s, state) | SPECIAL);
 			return false;
 		case 51:   // what of the specification it has
 			bytes[1] = 0x25;
@@ -173,6 +183,7 @@ static bool obey(struct T3* t3, uint8_t number, uint32_t argument) {
 		s->cardState = TRANSFER;
 		s->left = 0;
 		s->stream = false;
+		palmDiskStop(&t3->card);
 		return false;
 	case 13:
 		if (state < STANDBY || !mine) {
@@ -216,7 +227,33 @@ static bool obey(struct T3* t3, uint8_t number, uint32_t argument) {
 		if (state != TRANSFER) {
 			break;
 		}
-		s->errors |= WRITE_PROTECTED;
+		if (argument / CARD_BLOCK >= blocks) {
+			s->errors |= BEYOND;
+		} else if (argument % CARD_BLOCK || s->blockLength != CARD_BLOCK) {
+			s->errors |= MISPLACED;
+		} else {
+			palmDiskTake(&t3->card, argument, number == 24 ? DISK_ONE : DISK_MANY);
+			s->cardState = TAKING;
+		}
+		answerWith(s, number, cardStatus(s, state));
+		return false;
+	case 32:
+	case 33:
+		if (state != TRANSFER) {
+			break;
+		}
+		if (argument / CARD_BLOCK >= blocks) {
+			s->errors |= BEYOND;
+		} else {
+			*(number == 32 ? &t3->card.written->eraseFrom : &t3->card.written->eraseTo) = argument / CARD_BLOCK;
+		}
+		answerWith(s, number, cardStatus(s, state));
+		return false;
+	case 38:
+		if (state != TRANSFER) {
+			break;
+		}
+		s->errors |= palmDiskErase(&t3->card, t3->card.written->eraseFrom, t3->card.written->eraseTo) ? 0 : FAILED;
 		answerWith(s, number, cardStatus(s, state));
 		return false;
 	case 55:
@@ -243,7 +280,7 @@ bool t3CardCommand(struct T3* t3, uint8_t number, uint32_t argument) {
 	bool silent = number == 0;
 	s->answerSize = s->answerAt = 0;
 	++t3->cardCommands;
-	if (t3->card) {
+	if (t3->card.blocks) {
 		silent = obey(t3, number, argument);
 	}
 	if (t3->log) {
@@ -267,12 +304,13 @@ uint8_t t3CardByte(struct T3* t3) {
 	if (s->registerSize) {
 		byte = s->registers[(uint8_t) (s->registerSize - s->left) & 63];
 	} else {
-		size_t const from = (size_t) s->address + (s->blockLength - s->left);
-		byte = from < t3->cardSize && t3->card ? t3->card[from] : 0;   // (an image may be trimmed)
+		uint32_t const from = s->address + (s->blockLength - s->left);
+		const uint8_t* const data = palmDiskBlock(&t3->card, from / CARD_BLOCK);
+		byte = data ? data[from % CARD_BLOCK] : 0;
 	}
 	if (--s->left == 0) {
 		s->events |= DATA_DONE;
-		if (s->stream && !s->registerSize && ((uint64_t) s->address + s->blockLength) / CARD_BLOCK < blocksOf(t3)) {
+		if (s->stream && !s->registerSize && ((uint64_t) s->address + s->blockLength) / CARD_BLOCK < t3->card.blocks) {
 			s->address += s->blockLength;
 			s->left = s->blockLength;
 		} else if (!s->stream) {
@@ -280,6 +318,35 @@ uint8_t t3CardByte(struct T3* t3) {
 		}
 	}
 	return byte;
+}
+
+unsigned t3CardWaits(const struct T3* t3) {
+	return t3->slot.cardState == TAKING && t3->card.blocks && t3->card.written->taking ? CARD_BLOCK - t3->card.written->got % CARD_BLOCK : 0;
+}
+
+void t3CardPut(struct T3* t3, uint8_t byte) {
+	struct T3Slot* const s = &t3->slot;
+	struct PalmWritten* const w = t3->card.written;
+	if (!t3CardWaits(t3)) {
+		return;
+	}
+	w->got %= CARD_BLOCK;
+	w->block[w->got++] = byte;
+	if (w->got < CARD_BLOCK) {
+		return;
+	}
+	w->got = 0;
+	if (palmDiskWrite(&t3->card, w->address / CARD_BLOCK, w->block)) {
+		++w->taken;
+	} else {
+		s->errors |= w->address / CARD_BLOCK >= t3->card.blocks ? BEYOND : FAILED;
+	}
+	w->address += CARD_BLOCK;
+	s->events |= DATA_DONE;
+	if (w->taking == DISK_ONE) {
+		palmDiskStop(&t3->card);
+		s->cardState = TRANSFER;
+	}
 }
 
 static void interrupts(struct T3* t3) {
@@ -306,7 +373,7 @@ uint16_t t3SlotRead(struct T3* t3, uint32_t at) {
 	case EVENTS:
 		return (uint16_t) (s->events << 8 | s->lets);
 	case PINS:
-		return (uint16_t) (s->pins | (t3->card ? CARD_IN : 0));
+		return (uint16_t) (s->pins | (t3->card.blocks ? CARD_IN | UNLOCKED : 0));
 	case PIN_EVENTS:
 		return s->pinLets;
 	case INDEX:
@@ -338,6 +405,10 @@ void t3SlotWrite(struct T3* t3, uint32_t at, uint16_t value) {
 			s->written = 0;
 			command(t3);
 		}
+		break;
+	case DATA:
+		t3CardPut(t3, (uint8_t) (value >> 8));
+		t3CardPut(t3, (uint8_t) value);
 		break;
 	case CONTROL:
 		if (value & RESETS) {

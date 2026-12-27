@@ -232,10 +232,10 @@ enum { CARD_UNIT = 0x214000 };
 enum { CARD_CLOCK, CARD_STATUS, CARD_RATE, CARD_CONTROL, CARD_WAIT, CARD_READ_WAIT, CARD_LENGTH, CARD_BLOCKS, CARD_REVISION, CARD_MASK, CARD_NUMBER,
 	CARD_HIGH, CARD_LOW, CARD_ANSWER, CARD_BUFFER, CARD_WAITING = 32, CARD_CAME, CARD_LEFT };
 enum { CLOCK_STOP = 1, CLOCK_START = 2, CLOCK_RESET = 8 };
-enum { NO_ANSWER = 1 << 1, BUFFER_EMPTY = 1 << 6, BUFFER_FULL = 1 << 7, CLOCK_RUNS = 1 << 8, DATA_PASSED = 1 << 11, ANSWER_CAME = 1 << 13, CARD_IS_IN = 1 << 15 };
+enum { NO_ANSWER = 1 << 1, BUFFER_EMPTY = 1 << 6, BUFFER_FULL = 1 << 7, CLOCK_RUNS = 1 << 8, DATA_PASSED = 1 << 11, WRITTEN = 1 << 12, ANSWER_CAME = 1 << 13, CARD_IS_IN = 1 << 15 };
 enum { WITH_ANSWER = 7, LONG_ANSWER = 2, WITH_DATA = 8, WRITES = 16 };
-enum { DATA_ASKS = 1, ANSWER_ASKS = 4, BUFFER_ASKS = 8 };
-enum { CARD_REQUEST = 13, CARD_PORT = 1, CARD_PIN = 20 };
+enum { DATA_ASKS = 1, WRITTEN_ASKS = 2, ANSWER_ASKS = 4, BUFFER_ASKS = 8 };
+enum { CARD_REQUEST = 13, CARD_PORT = 1, CARD_PIN = 20, CARD_LOCK_PIN = 18 };
 
 static uint32_t* cardUnit(struct T3* t3) { return t3->mx1.plain[CARD_UNIT >> 12 & 63]; }
 
@@ -256,16 +256,36 @@ static uint8_t cardTakes(struct T3* t3) {
 	return t3CardByte(t3);
 }
 
-// What the card has for a channel that waits for it
+static void cardGives(struct T3* t3, uint8_t byte) {
+	uint32_t* const u = cardUnit(t3);
+	if (!u[CARD_LEFT]) {
+		return;
+	}
+	t3CardPut(t3, byte);
+	if (--u[CARD_LEFT] == 0) {   // (the card has it at once)
+		u[CARD_STATUS] |= DATA_PASSED | WRITTEN;
+		u[CARD_CAME] |= DATA_ASKS | WRITTEN_ASKS;
+	}
+}
+
+static bool cardWrites(struct T3* t3) { return cardUnit(t3)[CARD_CONTROL] & WRITES; }
+
+// What the card has for a channel that waits for it, or one has for the card
 static void cardMoves(struct T3* t3) {
 	for (int i = 0; i < 11 && cardUnit(t3)[CARD_LEFT]; ++i) {
 		const uint32_t* const r = t3->mx1.dma.channel[i].registers;
 		uint32_t const count = r[DMA_COUNT] & 0xffffff;
-		if ((r[DMA_CONTROL] & (DMA_ENABLED | DMA_ASKED)) != (DMA_ENABLED | DMA_ASKED) || r[DMA_REQUEST] != CARD_REQUEST || r[DMA_FROM] != CARD_UNIT + CARD_BUFFER * 4) {
+		if ((r[DMA_CONTROL] & (DMA_ENABLED | DMA_ASKED)) != (DMA_ENABLED | DMA_ASKED) || r[DMA_REQUEST] != CARD_REQUEST || r[cardWrites(t3) ? DMA_TO : DMA_FROM] != CARD_UNIT + CARD_BUFFER * 4) {
 			continue;
 		}
 		while (cardUnit(t3)[CARD_LEFT] && t3->mx1.dma.channel[i].done < count) {
-			dmaPuts(t3, t3->mx1.dma.channel[i].to + t3->mx1.dma.channel[i].done++, cardTakes(t3));
+			uint32_t const done = t3->mx1.dma.channel[i].done++;
+			if (cardWrites(t3)) {
+				const uint8_t* const from = mx1Memory(t3, t3->mx1.dma.channel[i].from + done, false);
+				cardGives(t3, from ? *from : 0);
+			} else {
+				dmaPuts(t3, t3->mx1.dma.channel[i].to + done, cardTakes(t3));
+			}
 		}
 		if (t3->mx1.dma.channel[i].done >= count) {
 			dmaEnds(t3, i);
@@ -283,7 +303,7 @@ static void cardCommand(struct T3* t3) {
 	if ((u[CARD_CONTROL] & WITH_ANSWER) == LONG_ANSWER && t3->slot.answerSize > 6) {
 		t3->slot.answerAt = 1;   // (it leaves out what comes before a long one)
 	}
-	if ((u[CARD_CONTROL] & (WITH_DATA | WRITES)) == WITH_DATA && answered && t3->slot.left) {
+	if ((u[CARD_CONTROL] & WITH_DATA) && answered && (cardWrites(t3) ? t3CardWaits(t3) : t3->slot.left)) {
 		u[CARD_LEFT] = (u[CARD_BLOCKS] & 0xffff) * (u[CARD_LENGTH] & 0x3ff);
 	}
 	cardMoves(t3);
@@ -306,13 +326,16 @@ static uint32_t readCard(struct T3* t3, uint32_t at) {
 	case CARD_CLOCK:
 		return 0;
 	case CARD_STATUS:
-		return u[CARD_STATUS] | (t3->card ? CARD_IS_IN : 0) | (u[CARD_LEFT] ? BUFFER_FULL : BUFFER_EMPTY);
+		return u[CARD_STATUS] | (t3->card.blocks ? CARD_IS_IN : 0) | (u[CARD_LEFT] && !cardWrites(t3) ? BUFFER_FULL : BUFFER_EMPTY);
 	case CARD_ANSWER:
 		for (int i = 0; i < 2; ++i) {
 			value = value << 8 | (t3->slot.answerAt < t3->slot.answerSize ? t3->slot.answer[t3->slot.answerAt++] : 0);
 		}
 		return value;
 	case CARD_BUFFER:
+		if (cardWrites(t3)) {
+			return 0;
+		}
 		value = cardTakes(t3);
 		value |= (uint32_t) cardTakes(t3) << 8;
 		cardLine(t3);
@@ -340,7 +363,13 @@ static void writeCard(struct T3* t3, uint32_t at, uint32_t value) {
 	case CARD_STATUS:
 	case CARD_REVISION:
 	case CARD_ANSWER:
+		return;
 	case CARD_BUFFER:
+		if (cardWrites(t3)) {
+			cardGives(t3, (uint8_t) value);
+			cardGives(t3, (uint8_t) (value >> 8));
+			cardLine(t3);
+		}
 		return;
 	case CARD_MASK:   // written, it takes the interrupts back
 		u[CARD_MASK] = value & 0x7f;
@@ -436,8 +465,9 @@ void mx1Run(struct T3* t3, uint32_t ticks) {
 	timerRun(t3, 0, ticks);
 	timerRun(t3, 1, ticks);
 	w4200Run(t3, ticks);
-	if (!(m->port[CARD_PORT].in >> CARD_PIN & 1) != !!t3->card) {   // low with a card in
-		mx1Pin(t3, CARD_PORT, CARD_PIN, !t3->card);
+	if (!(m->port[CARD_PORT].in >> CARD_PIN & 1) != !!t3->card.blocks) {   // low with a card in
+		mx1Pin(t3, CARD_PORT, CARD_PIN, !t3->card.blocks);
+		mx1Pin(t3, CARD_PORT, CARD_LOCK_PIN, !t3->card.blocks);   // (high when its switch forbids writing)
 	}
 	soundRun(t3, ticks);
 	m->samplePart += ticks;

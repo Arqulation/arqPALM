@@ -4,12 +4,13 @@
 #ifndef ARQ_PALM_CARD_H
 #define ARQ_PALM_CARD_H
 
-// An SD card on a serial unit, as the SD specification's SPI mode has it, with its write protection on: an image of a
-// whole card, which is only read.
+// An SD card on a serial unit, as the SD specification's SPI mode has it. What it holds is a PalmDisk.
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+struct PalmDisk;
 
 enum { CARD_BLOCK = 512, CARD_REPLY = 80 };
 
@@ -35,10 +36,10 @@ uint32_t palmCardBlocks(const uint8_t* data, size_t size);
 void palmCardIdentity(uint8_t cid[16]);
 void palmCardSpecific(uint8_t csd[16], uint32_t blocks);
 uint8_t palmCardCrc7(const uint8_t* bytes, int count);
-void palmCardReset(struct PalmCard* card);
+void palmCardReset(struct PalmCard* card, struct PalmDisk* disk);
 // Some bits to it and as many from it
-uint16_t palmCardExchange(struct PalmCard* card, const uint8_t* data, size_t size, uint16_t out, unsigned bits);
-void palmCardDeselect(struct PalmCard* card);
+uint16_t palmCardExchange(struct PalmCard* card, struct PalmDisk* disk, uint16_t out, unsigned bits);
+void palmCardDeselect(struct PalmCard* card, struct PalmDisk* disk);
 // A loaded state's, put in range
 void palmCardLoaded(struct PalmCard* card);
 

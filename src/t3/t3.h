@@ -5,6 +5,8 @@
 #ifndef ARQ_PALM_T3_H
 #define ARQ_PALM_T3_H
 
+#include "palm/disk.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -226,9 +228,8 @@ struct T3 {
 	void (*hook)(struct T3*, bool first);
 	uint32_t hookAt;
 	struct T3Install* install;
-	// The image of the card in its slot, the caller's
-	const uint8_t* card;
-	size_t cardSize;
+	// What the card in its slot holds; t3Destroy closes it
+	struct PalmDisk card;
 	uint32_t cardCommands;   // how many it was given
 	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
 	uint16_t picture[T3_WIDTH * T3_HEIGHT];
@@ -298,6 +299,9 @@ void t3SlotWrite(struct T3*, uint32_t at, uint16_t value);
 // The card itself, for another slot: a command, and whether it did something about it (its answer is in the slot); a byte of data
 bool t3CardCommand(struct T3*, uint8_t number, uint32_t argument);
 uint8_t t3CardByte(struct T3*);
+// And a byte to it; how many of a block it still waits for, 0 when it waits for none
+void t3CardPut(struct T3*, uint8_t byte);
+unsigned t3CardWaits(const struct T3*);
 
 // chip.c
 void t3ChipReset(struct T3*);

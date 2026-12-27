@@ -3,8 +3,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // The card, from the SD specification's part on SPI mode: a command of six bytes, a byte of nothing, the answer, and for
-// a read a token, the block and its checksum.
+// a read a token, the block and its checksum. For a write those come the other way, and then a byte that says what became
+// of the block.
 #include "card.h"
+
+#include "disk.h"
 
 #include <string.h>
 
@@ -53,7 +56,8 @@ static uint16_t crc16(uint16_t crc, uint8_t in) {
 	return crc;
 }
 
-void palmCardReset(struct PalmCard* card) {
+void palmCardReset(struct PalmCard* card, struct PalmDisk* disk) {
+	palmDiskStop(disk);
 	bool const in = card->in;
 	memset(card, 0, sizeof(*card));
 	card->in = in;
@@ -61,7 +65,8 @@ void palmCardReset(struct PalmCard* card) {
 	card->blockLength = CARD_BLOCK;
 }
 
-void palmCardDeselect(struct PalmCard* card) {
+void palmCardDeselect(struct PalmCard* card, struct PalmDisk* disk) {
+	palmDiskStop(disk);
 	card->bits = card->got = card->length = card->at = 0;
 	card->left = 0;
 	card->stream = false;
@@ -115,7 +120,7 @@ void palmCardSpecific(uint8_t csd[16], uint32_t blocks) {
 	}
 	uint32_t size = (blocks + (4u << times) - 1) >> (times + 2);
 	size = (size > 4096 ? 4096 : size) - 1;
-	static const uint8_t usual[16] = { 0x00, 0x26, 0x00, 0x32, 0x5f, 0x59, 0x80, 0, 0x1b, 0x6c, 0x4f, 0x80, 0x0a, 0x40, 0x20 /* write-protected for good */ };
+	static const uint8_t usual[16] = { 0x00, 0x26, 0x00, 0x32, 0x5f, 0x59, 0x80, 0, 0x1b, 0x6c, 0x4f, 0x80, 0x0a, 0x40, 0 };
 	memcpy(csd, usual, 16);
 	csd[6] |= (uint8_t) (size >> 10);
 	csd[7] = (uint8_t) (size >> 2);
@@ -130,7 +135,8 @@ void palmCardIdentity(uint8_t cid[16]) {
 	cid[15] = palmCardCrc7(cid, 15);
 }
 
-static void obey(struct PalmCard* card, uint32_t blocks) {
+static void obey(struct PalmCard* card, struct PalmDisk* disk) {
+	uint32_t const blocks = disk->blocks;
 	uint8_t const number = card->command[0] & 0x3f;
 	uint32_t const argument = (uint32_t) card->command[1] << 24 | (uint32_t) card->command[2] << 16 | (uint32_t) card->command[3] << 8 | card->command[4];
 	bool const special = card->special;
@@ -138,6 +144,7 @@ static void obey(struct PalmCard* card, uint32_t blocks) {
 	card->special = false;
 	card->left = 0;
 	card->stream = false;
+	palmDiskStop(disk);
 	if (special && number == 41) {   // its start
 		card->ready = true;
 		answer(card, 0);
@@ -155,9 +162,21 @@ static void obey(struct PalmCard* card, uint32_t blocks) {
 		block(card, registers, 64);
 		return;
 	}
+	if (special && number == 22 && card->ready) {   // how many blocks the last write got to it
+		for (int i = 0; i < 4; i++) {
+			registers[i] = (uint8_t) (disk->written->taken >> (24 - 8 * i));
+		}
+		answer(card, 0);
+		block(card, registers, 4);
+		return;
+	}
+	if (special && (number == 23 || number == 42) && card->ready) {   // (how many will come, and a resistor)
+		answer(card, 0);
+		return;
+	}
 	switch (number) {
 	case 0:
-		palmCardReset(card);
+		palmCardReset(card, disk);
 		answer(card, 0);
 		return;
 	case 1:
@@ -226,7 +245,28 @@ static void obey(struct PalmCard* card, uint32_t blocks) {
 		return;
 	case 24:
 	case 25:
-		answer(card, BEYOND);   // (it is write-protected, which its registers and the slot's switch say too)
+		if (argument / CARD_BLOCK >= blocks) {
+			answer(card, BEYOND);
+			return;
+		}
+		if (argument % CARD_BLOCK || card->blockLength != CARD_BLOCK) {
+			answer(card, MISPLACED);
+			return;
+		}
+		answer(card, 0);
+		palmDiskTake(disk, argument, number == 24 ? DISK_ONE : DISK_MANY);
+		return;
+	case 32:
+	case 33:
+		if (argument / CARD_BLOCK >= blocks) {
+			answer(card, BEYOND);
+			return;
+		}
+		*(number == 32 ? &disk->written->eraseFrom : &disk->written->eraseTo) = argument / CARD_BLOCK;
+		answer(card, 0);
+		return;
+	case 38:
+		answer(card, palmDiskErase(disk, disk->written->eraseFrom, disk->written->eraseTo) ? 0 : BEYOND);
 		return;
 	default:
 		answer(card, ILLEGAL);
@@ -235,7 +275,7 @@ static void obey(struct PalmCard* card, uint32_t blocks) {
 }
 
 // The next byte it has to say
-static uint8_t say(struct PalmCard* card, const uint8_t* data, size_t size, uint32_t blocks) {
+static uint8_t say(struct PalmCard* card, const struct PalmDisk* disk) {
 	if (card->at < card->length) {
 		return card->reply[card->at++];
 	}
@@ -251,22 +291,61 @@ static uint8_t say(struct PalmCard* card, const uint8_t* data, size_t size, uint
 		return TOKEN;
 	}
 	if (at <= GAP + (unsigned) card->blockLength) {
-		size_t const from = (size_t) card->address + (at - GAP - 1);
-		uint8_t const byte = from < size ? data[from] : 0;   // (an image may be trimmed)
+		uint32_t const from = card->address + (at - GAP - 1);
+		const uint8_t* const data = palmDiskBlock(disk, from / CARD_BLOCK);
+		uint8_t const byte = data ? data[from % CARD_BLOCK] : 0;
 		card->crc = crc16(card->crc, byte);
 		return byte;
 	}
 	if (card->left) {
 		return (uint8_t) (card->crc >> 8);
 	}
-	if (card->stream && ((uint64_t) card->address + card->blockLength) / CARD_BLOCK < blocks) {
+	if (card->stream && ((uint64_t) card->address + card->blockLength) / CARD_BLOCK < disk->blocks) {
 		card->address += card->blockLength;
 		card->left = card->blockLength + AROUND;
 	}
 	return (uint8_t) card->crc;
 }
 
-uint16_t palmCardExchange(struct PalmCard* card, const uint8_t* data, size_t size, uint16_t out, unsigned bits) {
+// A byte of what is to be written; false when it is none, and may be a command's
+static bool take(struct PalmCard* card, struct PalmDisk* disk, uint8_t byte) {
+	enum { TOKEN_MANY = 0xfc, TOKEN_END = 0xfd, TAKEN = 0xe5, NOT_WRITTEN = 0xed };
+	struct PalmWritten* const w = disk->written;
+	if (!w->taking || card->at < card->length) {
+		return false;
+	}
+	if (!w->begun) {
+		if (byte == (w->taking == DISK_ONE ? TOKEN : TOKEN_MANY)) {
+			w->begun = 1;
+			w->got = 0;
+		} else if (byte == TOKEN_END && w->taking == DISK_MANY) {
+			w->taking = DISK_IDLE;
+			card->length = card->at = 0;
+			more(card, 0xff);
+			more(card, 0);   // (busy for a moment)
+		} else {
+			return false;
+		}
+		return true;
+	}
+	if (w->got < CARD_BLOCK) {
+		w->block[w->got] = byte;
+	}
+	if (++w->got < CARD_BLOCK + 2) {   // (its checksum isn't looked at in this mode)
+		return true;
+	}
+	bool const good = palmDiskWrite(disk, w->address / CARD_BLOCK, w->block);
+	card->length = card->at = 0;
+	more(card, good ? TAKEN : NOT_WRITTEN);
+	more(card, 0);
+	w->begun = 0;
+	w->taken += good;
+	w->address += CARD_BLOCK;
+	w->taking = w->taking == DISK_ONE ? DISK_IDLE : w->taking;
+	return true;
+}
+
+uint16_t palmCardExchange(struct PalmCard* card, struct PalmDisk* disk, uint16_t out, unsigned bits) {
 	uint16_t in = 0;
 	while (bits--) {
 		in = (uint16_t) (in << 1 | card->out >> 7);
@@ -276,15 +355,16 @@ uint16_t palmCardExchange(struct PalmCard* card, const uint8_t* data, size_t siz
 			continue;
 		}
 		card->bits = 0;
-		uint32_t const blocks = palmCardBlocks(data, size);
-		if (card->got || (card->shift & 0xc0) == 0x40) {
+		if (!card->got && take(card, disk, card->shift)) {
+			// (it was)
+		} else if (card->got || (card->shift & 0xc0) == 0x40) {
 			card->command[card->got++] = card->shift;
 			if (card->got == 6) {
 				card->got = 0;
-				obey(card, blocks);
+				obey(card, disk);
 			}
 		}
-		card->out = say(card, data, size, blocks);
+		card->out = say(card, disk);
 	}
 	return in;
 }

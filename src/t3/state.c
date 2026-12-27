@@ -8,7 +8,7 @@
 
 #include <string.h>
 
-// States: a header with a mark, everything that changes field by field (no host pointers), the RAM, and the mark again
+// States: a header with a mark, everything that changes field by field (no host pointers), the RAM, the mark again, and what was written to the card if one is in
 
 enum { PAGE = 4096, PAGES = T3_RAM_SIZE / PAGE };
 
@@ -18,7 +18,8 @@ enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(str
 
 static size_t memoryAt(const struct T3* t3) { return sizeof(struct Header) + STATE_REST + (t3->zodiac ? ZODIAC_REST : 0); }
 
-size_t t3StateSize(const struct T3* t3) { return memoryAt(t3) + T3_RAM_SIZE + 4; }
+static size_t diskAt(const struct T3* t3) { return memoryAt(t3) + T3_RAM_SIZE + 4; }
+size_t t3StateSize(const struct T3* t3) { return diskAt(t3) + palmDiskStateSize(&t3->card); }
 
 static void part(uint8_t** at, void* it, size_t size, bool save) {
 	if (save) {
@@ -55,6 +56,7 @@ static void saveRest(const struct T3* t3, uint8_t* out, uint32_t mark) {
 void t3SaveState(const struct T3* t3, uint8_t* out) {
 	saveRest(t3, out, 0);
 	memcpy(out + memoryAt(t3), t3->ram, T3_RAM_SIZE);
+	palmDiskSave(&t3->card, out + diskAt(t3), false);
 }
 
 void t3ForgetPlaces(struct T3* t3) { memset(t3->places, 0, sizeof(t3->places)); }
@@ -96,6 +98,7 @@ void t3SaveQuick(struct T3* t3, uint8_t* out) {
 	t3->places[place].at = out;
 	t3->places[place].mark = t3->marks;
 	saveRest(t3, out, t3->marks);
+	palmDiskSave(&t3->card, out + diskAt(t3), true);
 }
 
 static void loadPage(struct T3* t3, size_t n, const uint8_t* from) {
@@ -111,7 +114,7 @@ static void loadPage(struct T3* t3, size_t n, const uint8_t* from) {
 }
 
 bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
-	if (size != t3StateSize(t3) || memcmp(in, stateNames[t3->zodiac], 8)) {
+	if (size != t3StateSize(t3) || memcmp(in, stateNames[t3->zodiac], 8) || (t3->card.blocks && !palmDiskFits(&t3->card, in + diskAt(t3)))) {
 		return false;
 	}
 	int const place = placeOf(t3, in);
@@ -129,6 +132,7 @@ bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
 	}
 	parts(t3, (uint8_t*) in + sizeof(struct Header), false);
 	t3SlotLoaded(t3);
+	palmDiskLoad(&t3->card, in + diskAt(t3));
 	t3ForgetPages(t3);
 	return true;
 }

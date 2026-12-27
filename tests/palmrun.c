@@ -224,6 +224,7 @@ int main(int argc, char** argv) {
 			palmFilesAdd(&files, game, more);
 		}
 		palm.time = getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0;
+		palmDiskOpen(&palm.card, files.card, files.cardSize);   // (its files stay, for the card)
 		size_t kept = 0;
 		static uint8_t memory[32 << 20];
 		if (getenv("KEEP") && (f = fopen(getenv("KEEP"), "rb"))) {
@@ -236,8 +237,6 @@ int main(int argc, char** argv) {
 		}
 		int const refused = resumed ? palmStart(&palm, &files) : some ? palmInstall(&palm, &files) : -2;
 		printf("%d databases, program %d, refused %d, tick %llu\n", files.count, files.program, refused, (unsigned long long) palm.m.db.tick);
-		palm.card = files.card;   // (its files stay, for the card)
-		palm.cardSize = files.cardSize;
 		palmInsert(&palm, true);
 	}
 	uint8_t* const state = malloc(palmStateSize(&palm));

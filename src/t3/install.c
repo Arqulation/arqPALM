@@ -266,7 +266,7 @@ static void hooked(struct T3* t3, bool first) {
 		}
 		memset(w, 0, PALM_WINDOW_SIZE);
 		l->at = (in->stack - BELOW - PALM_WINDOW_SIZE) & ~3u;
-		if (l->start && t3->zodiac && t3->card) {
+		if (l->start && t3->zodiac && t3->card.blocks) {
 			mount(t3, true);
 			nextEvent(t3);
 			return;

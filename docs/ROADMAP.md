@@ -34,7 +34,7 @@ DragonBall manuals and the makers' data sheets, and from what the system ROMs do
       (`tests/chiptest.c`; needs no ROM)
 - [x] The app buttons and the stylus set for games: which pad button presses what
 - [x] Memory cards: the slot of the m505, m515 and m130, for the game collections sold on cards, which are images of
-      whole cards (write-protected: nothing is written to an image)
+      whole cards. What is written is kept with the memory and in states, and the image stays as it is
 - [ ] Every game to hand starts and answers input, at full speed on the slowest handheld. A recompiler only if
       measuring there says it's needed
 
@@ -58,7 +58,7 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] The Tungsten T3 to its launcher: memory management, interrupts, timers, DMA, the screen unit, the pen, the buttons
 - [x] Games put in and started by the same steps as on the older machines, a new one without its introduction
 - [x] Its memory kept, save states, sound, and the machine in the core
-- [x] Its memory card slot, whose chip is a Winbond W86L488: a card that is in from the start, write-protected
+- [x] Its memory card slot, whose chip is a Winbond W86L488: a card that is in from the start
 - [x] A recompiler after arqGBA's for 64-bit ARM and x86-64. It gives what the interpreter gives, instruction for instruction,
       but where a program writes over the system's page table: compiled code sees that later, as a real chip's TLB would
 - [x] Save states quick enough for run-ahead: of the 64 MB only the pages written since are copied
@@ -67,5 +67,5 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] The Zodiac to its launcher: the MX1's units, and the graphics chip, whose commands were worked out from what its driver sends
 - [x] The Zodiac in the core: games, saves, states, the stick and the buttons, and the recompilers
 - [x] The Zodiac's second card slot, and a card made from the files that come with a game
-- [ ] The Zodiac's first card slot, which is on its graphics chip, and cards that can be written
+- [ ] The Zodiac's first card slot, which is on its graphics chip
 - [ ] The rest of its graphics chip: smooth scaling, its 3D side, whatever its own games use

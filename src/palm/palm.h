@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "card.h"
+#include "disk.h"
 #include "dragonball.h"
 #include "files.h"
 #include "loader.h"
@@ -105,8 +106,7 @@ struct Palm {
 	uint32_t memory;     // how much is there to be had at once from 0: all of it, or none while it is being set up
 	struct DbMap map;    // made from the chip selects
 	struct DbBoard board;
-	const uint8_t* card;   // the image of the one for its slot, the caller's
-	size_t cardSize;
+	struct PalmDisk card;   // what the one for its slot holds, the caller's to open and close
 	struct PalmLoader* loader;   // only while a game is put in
 	int sample;          // of this frame, the next
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
@@ -124,7 +124,7 @@ struct Palm {
 
 // Which of palmRoms this is, by its contents; -1 when it isn't a known one
 int palmRomFind(const uint8_t* data, size_t size);
-// Whether the machine has a slot for a memory card; and the image in palm->card put into it, or taken out
+// Whether the machine has a slot for a memory card; and the one in palm->card put into it, or taken out
 bool palmHasSlot(const struct Palm* palm);
 void palmInsert(struct Palm* palm, bool in);
 bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size);

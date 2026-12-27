@@ -600,6 +600,16 @@ static bool readKeep(void) {
 	}
 	uint64_t const now = (uint64_t) time(NULL);
 	bool good = t3 ? t3KeepRead(t3, data, size, now) : palmKeepRead(&palm, data, size, now);
+	if (good && (t3 ? t3->card.lost : palm.card.lost)) {
+		char other[sizeof(keepPath) + 8];
+		snprintf(other, sizeof(other), "%s.old", keepPath);
+		FILE* const f = fopen(other, "wb");
+		if (f) {
+			fwrite(data, 1, size, f);
+			fclose(f);
+		}
+		arqLoadError(environ_cb, logger, "arqPALM", "this is another memory card than before: what was saved to that one is kept as .ram.old");
+	}
 	free(data);
 	// (A T3 goes to its launcher when there is none)
 	good = good && (t3 ? t3Start(t3, &files) >= 0 : !someGame() || palmStart(&palm, &files) >= 0);
@@ -620,6 +630,7 @@ static bool readKeep(void) {
 }
 
 static void giveUp(void) {
+	palmDiskClose(&palm.card);
 	palmFilesFree(&files);
 	t3Destroy(t3);
 	t3 = NULL;
@@ -681,8 +692,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		files.program = -1;
 	}
 	if (t3) {   // (in its slot before it starts)
-		t3->card = files.card;
-		t3->cardSize = files.cardSize;
+		palmDiskOpen(&t3->card, files.card, files.cardSize);
+	} else {
+		palmDiskOpen(&palm.card, files.card, files.cardSize);
 	}
 	bool const resumed = readKeep();
 	if ((t3 || someGame()) && !resumed) {
@@ -697,8 +709,6 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 	}
 	if (!t3) {
-		palm.card = files.card;
-		palm.cardSize = files.cardSize;
 		palmInsert(&palm, true);
 	}
 	memset(t3Heard, 0, sizeof(t3Heard));
@@ -727,7 +737,6 @@ void retro_unload_game(void) {
 			}
 		}
 		palmKeepFree(&keep);
-		palm.card = NULL;
 		giveUp();
 	}
 	loaded = false;
