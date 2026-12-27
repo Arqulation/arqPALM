@@ -263,7 +263,7 @@ void t3PrepareRom(struct T3*);
 struct PalmKept;
 struct PalmKept t3Kept(struct T3*);
 bool t3KeepRead(struct T3*, const uint8_t* data, size_t size, uint64_t now);
-bool t3RomKnown(const uint8_t* data, size_t size);
+bool t3RomKnown(const uint8_t* data, size_t size, bool zodiac);
 // Goes to the launcher, so that a program saves what it has to
 void t3Leave(struct T3*);
 
@@ -319,7 +319,7 @@ void mx1Write(struct T3*, uint32_t physical, uint32_t value, int size);
 void mx1Run(struct T3*, uint32_t ticks);
 uint32_t mx1NextEvent(const struct T3*);
 void mx1Pin(struct T3*, int port, int pin, bool high);
-// Row by row, as they are wired; the names are the system's own for what each reports
+// The T3's, row by row, as they are wired; the names are the system's own for what each reports
 enum T3Button {
 	T3_BUTTON_1 = 0, T3_BUTTON_UP = 1,
 	T3_BUTTON_2 = 3, T3_BUTTON_DOWN = 4,
@@ -327,7 +327,14 @@ enum T3Button {
 	T3_BUTTON_RIGHT = 10, T3_BUTTON_3 = 11,
 	T3_BUTTON_MEMO = 12, T3_BUTTON_SELECT = 14,
 };
+// The Zodiac's: four in a ring, clockwise from the top, two on its shoulders, and the rest
+enum ZodiacButton {
+	ZODIAC_BUTTON_A, ZODIAC_BUTTON_B, ZODIAC_BUTTON_C, ZODIAC_BUTTON_D, ZODIAC_BUTTON_LEFT, ZODIAC_BUTTON_RIGHT,
+	ZODIAC_BUTTON_STICK, ZODIAC_BUTTON_FUNCTION, ZODIAC_BUTTON_HOME, ZODIAC_BUTTONS,
+};
 void t3Buttons(struct T3*, uint32_t down);
+// The Zodiac's stick, each way from -32768 (left, up) to 32767
+void t3Stick(struct T3*, int x, int y);
 void t3PowerButton(struct T3*, bool held);
 void t3Pin(struct T3*, int pin, bool high);
 // What it played in the frame just run, at 48,000 pairs a second: T3_PAIRS of them, going on from before, the last two of the frame before

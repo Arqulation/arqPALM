@@ -67,6 +67,14 @@ void t3Pin(struct T3* t3, int pin, bool high) {
 }
 
 void t3Buttons(struct T3* t3, uint32_t down) {
+	if (t3->zodiac) {
+		// Each is a pin of a port, low while it is held
+		static const uint8_t pins[ZODIAC_BUTTONS][2] = { { 3, 9 }, { 3, 8 }, { 3, 14 }, { 3, 10 }, { 0, 8 }, { 0, 9 }, { 3, 7 }, { 3, 12 }, { 0, 7 } };
+		for (int i = 0; i < ZODIAC_BUTTONS; ++i) {
+			mx1Pin(t3, pins[i][0], pins[i][1], !(down >> i & 1));
+		}
+		return;
+	}
 	uint32_t const before = pinLevels(&t3->chip, 0);
 	t3->chip.buttons = down;
 	pinsMoved(t3, 0, before);
@@ -744,7 +752,16 @@ void t3Sound(struct T3* t3, int16_t before[4], int16_t out[T3_PAIRS * 2]) {
 	c->soundCount = 0;
 }
 
+void t3Stick(struct T3* t3, int x, int y) {
+	// (as far as it was moved for the calibration it is started with: install.c)
+	t3->w4200.stickX = (uint16_t) (512 - x * 400 / 32768);
+	t3->w4200.stickY = (uint16_t) (512 + y * 400 / 32768);
+}
 void t3PowerButton(struct T3* t3, bool held) {
+	if (t3->zodiac) {
+		mx1Pin(t3, 0, 10, !held);
+		return;
+	}
 	if (t3->chip.wire.held != held) {
 		t3->chip.wire.held = held;
 		t3Pin(t3, PIN_POWER_CHIP, !held);
