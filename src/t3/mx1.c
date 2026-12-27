@@ -72,28 +72,24 @@ static void source(struct T3* t3, int number, bool on) {
 
 static uint32_t portLevels(const struct Mx1Port* p) { return (p->data & p->direction) | (p->in & ~p->direction); }
 
+// Each pin as its interrupt has it, turned over where that waits for a fall or a low one
+static uint32_t portAsks(const struct Mx1Port* p) {
+	uint32_t turned = 0;
+	for (int i = 0; i < 32; ++i) {
+		turned |= (p->sense[i >> 4] >> (i & 15) * 2 & 1) << i;
+	}
+	return portLevels(p) ^ turned;
+}
+
+// The edges are looked for behind that turning: a pin that is low when its interrupt is told to wait for a fall has fallen. (The
+// system puts out what it gets that way, but not as it starts, and so finds a card that is already in)
 static void portMoved(struct T3* t3, int number, uint32_t before) {
 	static const uint8_t ints[4] = { INT_PORT_A, INT_PORT_B, INT_PORT_C, INT_PORT_D };
 	struct Mx1Port* const p = &t3->mx1.port[number];
-	uint32_t const now = portLevels(p);
+	uint32_t const now = portAsks(p);
 	for (int i = 0; i < 32; ++i) {
-		bool const high = now >> i & 1, was = before >> i & 1;
-		bool asked = false;
-		switch (p->sense[i >> 4] >> (i & 15) * 2 & 3) {
-		case 0:
-			asked = high && !was;
-			break;
-		case 1:
-			asked = !high && was;
-			break;
-		case 2:
-			asked = high;
-			break;
-		case 3:
-			asked = !high;
-			break;
-		}
-		if (asked) {
+		bool const byLevel = p->sense[i >> 4] >> (i & 15) * 2 & 2;
+		if ((now >> i & 1) && (byLevel || !(before >> i & 1))) {
 			p->status |= 1u << i;
 		}
 	}
@@ -102,7 +98,7 @@ static void portMoved(struct T3* t3, int number, uint32_t before) {
 
 void mx1Pin(struct T3* t3, int port, int pin, bool high) {
 	struct Mx1Port* const p = &t3->mx1.port[port];
-	uint32_t const before = portLevels(p);
+	uint32_t const before = portAsks(p);
 	p->in = high ? p->in | 1u << pin : p->in & ~(1u << pin);
 	portMoved(t3, port, before);
 }
@@ -843,7 +839,7 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 	case 0x21c: {
 		int const number = (int) (at >> 8 & 3);
 		struct Mx1Port* const p = &m->port[number];
-		uint32_t const before = portLevels(p);
+		uint32_t const before = portAsks(p);
 		switch (at & 0xff) {
 		case 0x00:
 			p->direction = value;

@@ -8,6 +8,7 @@
 //   LOGFROM=n from this instruction on
 //   KEEP=file its memory, as the core keeps it: gone on from when it is there, and written at the end after leaving the game
 //   SOUND=file what it plays, 48,000 stereo pairs a second
+//   CARDOUT=file the card made for a Zodiac's game
 //   PCS=1     where it is at each second
 #include "palm/files.h"
 #include "palm/keep.h"
@@ -156,6 +157,18 @@ int main(int argc, char** argv) {
 			}
 			free(data);
 			fclose(f);
+		}
+		if (t3->zodiac && !t3->card) {
+			palmFilesMakeCard(&files);
+			t3->card = files.card;
+			t3->cardSize = files.cardSize;
+			for (int i = 0; t3->card && getenv("LOAD") && i < 240; ++i) {   // (a card that goes in ends what runs)
+				t3Run(t3, T3_FRAME);
+			}
+			if (files.card && getenv("CARDOUT") && (f = fopen(getenv("CARDOUT"), "wb"))) {
+				fwrite(files.card, 1, files.cardSize, f);
+				fclose(f);
+			}
 		}
 		printf("game: %d databases, program %d, refused %d\n", files.count, files.program, some ? getenv("LOAD") || resumed ? t3Start(t3, &files) : t3Install(t3, &files, getenv("TIME") ? (uint32_t) strtoul(getenv("TIME"), NULL, 0) : 0) : -2);
 	}

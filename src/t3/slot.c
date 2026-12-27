@@ -242,6 +242,7 @@ bool t3CardCommand(struct T3* t3, uint8_t number, uint32_t argument) {
 	struct T3Slot* const s = &t3->slot;
 	bool silent = number == 0;
 	s->answerSize = s->answerAt = 0;
+	++t3->cardCommands;
 	if (t3->card) {
 		silent = obey(t3, number, argument);
 	}

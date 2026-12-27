@@ -18,12 +18,20 @@ struct PalmDatabase {
 };
 
 enum { PALM_FILES_MOST = 64 };
+// One that is none of the system's: of use only on a card
+struct PalmLoose {
+	char* name;        // with its folders
+	uint8_t* data;
+	uint32_t size;
+};
 struct PalmFiles {
 	struct PalmDatabase of[PALM_FILES_MOST];
 	int count;
 	int program;       // the one to start, or -1
 	uint8_t* card;     // or an image of a whole memory card
 	size_t cardSize;
+	struct PalmLoose* loose;
+	int looseCount;
 };
 
 // Every database in a file or a zip, and a card's image; false when there is nothing
@@ -31,6 +39,9 @@ bool palmFilesRead(struct PalmFiles* files, const uint8_t* data, size_t size);
 // Those of another file of the same game, after them
 void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size);
 void palmFilesFree(struct PalmFiles* files);
+void palmFilesDropLoose(struct PalmFiles* files);
+// A card with the loose ones where a Zodiac's program looks for them, unless there are none or a card is there already (makecard.c)
+void palmFilesMakeCard(struct PalmFiles* files);
 
 // One record or resource: where its data is, and its size
 struct PalmItem {

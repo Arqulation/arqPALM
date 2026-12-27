@@ -229,6 +229,7 @@ struct T3 {
 	// The image of the card in its slot, the caller's
 	const uint8_t* card;
 	size_t cardSize;
+	uint32_t cardCommands;   // how many it was given
 	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
 	uint16_t picture[T3_WIDTH * T3_HEIGHT];
 	int width, height;   // of the picture: the Zodiac's lies on its side

@@ -11,8 +11,8 @@
 #include <string.h>
 #include <zlib.h>
 
-enum { HEADER = 78, ATTRIBUTES = 32, INFO = 52, SORT = 56, TYPE = 60, ITEMS = 76 };
-enum { BIGGEST = 64 << 20 };   // more than any machine's memory
+enum { HEADER = 78, ATTRIBUTES = 32, INFO = 52, SORT = 56, TYPE = 60, CREATOR = 64, ITEMS = 76 };
+enum { BIGGEST = 128 << 20 };   // more than any machine's memory, and than what one game has for a card
 
 static uint32_t itemOffset(const struct PalmDatabase* d, unsigned index) {
 	return palmLong(d->data + HEADER + (d->resources ? index * 10 + 6 : index * 8));
@@ -71,15 +71,55 @@ struct PalmItem palmDatabaseInfo(const struct PalmDatabase* d) {
 	return item;
 }
 
-static void take(struct PalmFiles* files, uint8_t* data, size_t size) {
+// Whether one with another ending than the system's may still be one: then its name and its program's mark are of letters, and it
+// isn't marked as open. Other files pass for one too easily, as a list of nothing is one
+static bool likely(const uint8_t* data, const uint8_t* name, size_t length) {
+	static const char endings[3][5] = { ".pdb", ".prc", ".pqa" };
+	for (int i = 0; i < 3; ++i) {
+		bool same = length > 4;
+		for (int j = 0; same && j < 4; ++j) {
+			same = (name[length - 4 + (size_t) j] | 0x20) == (endings[i][j] | 0x20);
+		}
+		if (same) {
+			return true;
+		}
+	}
+	bool letters = !(data[ATTRIBUTES] & 0x80);
+	for (const uint8_t* c = data; *c; ++c) {
+		letters = letters && *c >= ' ';
+	}
+	for (int i = 0; i < 4; ++i) {
+		letters = letters && data[CREATOR + i] >= ' ';
+	}
+	return letters;
+}
+
+// Keeps one that isn't the system's, by its name in the zip
+static bool keepLoose(struct PalmFiles* files, uint8_t* data, size_t size, const uint8_t* name, size_t length) {
+	char* const copy = malloc(length + 1);
+	struct PalmLoose* const more = copy ? realloc(files->loose, (size_t) (files->looseCount + 1) * sizeof(*more)) : NULL;
+	if (!more) {
+		free(copy);
+		return false;
+	}
+	memcpy(copy, name, length);
+	copy[length] = 0;
+	files->loose = more;
+	files->loose[files->looseCount++] = (struct PalmLoose) { copy, data, (uint32_t) size };
+	return true;
+}
+
+static void take(struct PalmFiles* files, uint8_t* data, size_t size, const uint8_t* name, size_t length) {
 	struct PalmDatabase d = { data, size, 0, false };
 	if (data && !files->card && palmCardBlocks(data, size)) {
 		files->card = data;
 		files->cardSize = size;
 		return;
 	}
-	if (!data || files->count == PALM_FILES_MOST || !understand(&d)) {
-		free(data);
+	if (!data || files->count == PALM_FILES_MOST || !understand(&d) || (length && !likely(data, name, length))) {
+		if (!data || !length || !keepLoose(files, data, size, name, length)) {
+			free(data);
+		}
 		return;
 	}
 	if (files->program < 0 && d.resources && !memcmp(data + TYPE, "appl", 4)) {
@@ -146,7 +186,11 @@ static void readZip(struct PalmFiles* files, const uint8_t* data, size_t size) {
 			return;
 		}
 		// (Not by its name's ending: some have none, or another)
-		take(files, unpack(data, size, data + at), little(data + at + 24, 4));
+		size_t const length = little(data + at + 28, 2);
+		if (size - at - ENTRY < length) {
+			return;
+		}
+		take(files, unpack(data, size, data + at), little(data + at + 24, 4), data + at + ENTRY, length);
 		at += ENTRY + little(data + at + 28, 2) + little(data + at + 30, 2) + little(data + at + 32, 2);
 	}
 }
@@ -166,12 +210,25 @@ void palmFilesAdd(struct PalmFiles* files, const uint8_t* data, size_t size) {
 		if (copy) {
 			memcpy(copy, data, size);
 		}
-		take(files, copy, size);
+		take(files, copy, size, NULL, 0);
 	}
 }
 
+void palmFilesDropLoose(struct PalmFiles* files) {
+	for (int i = 0; i < files->looseCount; i++) {
+		free(files->loose[i].name);
+		free(files->loose[i].data);
+	}
+	free(files->loose);
+	files->loose = NULL;
+	files->looseCount = 0;
+}
+
 void palmFilesFree(struct PalmFiles* files) {
+	palmFilesDropLoose(files);
 	free(files->card);
+	files->card = NULL;
+	files->cardSize = 0;
 	for (int i = 0; i < files->count; i++) {
 		free(files->of[i].data);
 	}

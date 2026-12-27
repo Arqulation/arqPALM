@@ -662,8 +662,12 @@ bool retro_load_game(const struct retro_game_info* game) {
 		if (palmFilesRead(&files, game->data, game->size)) {
 			addData(&files, game->path);
 		}
-		if (files.card && (t3 ? t3->zodiac : !palmHasSlot(&palm))) {
-			arqLoadError(environ_cb, logger, "arqPALM", "it is a memory card, which goes into a Tungsten T3, m515, m505 or m130");
+		if (onZodiac()) {
+			palmFilesMakeCard(&files);
+		}
+		palmFilesDropLoose(&files);
+		if (files.card && !t3 && !palmHasSlot(&palm)) {
+			arqLoadError(environ_cb, logger, "arqPALM", "it is a memory card, which goes into a Tungsten T3, Zodiac, m515, m505 or m130");
 			giveUp();
 			return false;
 		}

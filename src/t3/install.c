@@ -21,6 +21,8 @@ enum {
 	D0 = 0x04, A0 = 0x24, A7 = 0x40, REGISTERS = 0x44,   // in the 68000's block
 	BELOW = 0x80,                // room left under its stack before the window
 	LONGEST = 1800,              // frames without another call
+	EVENT = 0x40, EVENT_WAIT = 10,           // in the window: an event of the system's; and how many hundredths of a second it may take
+	CARD_QUIET = 8, CARD_LONGEST = 60,       // how many of those without a command to a card there are when it is mounted, and at most
 };
 
 // Where things are in each machine's ROM, and what its introduction asks for
@@ -86,6 +88,10 @@ struct T3Install {
 	uint32_t block, table, stack;
 	uint8_t was[4];              // the ROM's own code where the hook is
 	bool failed;
+	// While the system finds the card that is in
+	bool mounting;
+	unsigned events, quiet;
+	uint32_t commands;
 };
 
 static uint32_t word(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t) p[3] << 24; }
@@ -179,6 +185,65 @@ static void hookOff(struct T3* t3) {
 	t3ForgetPlaces(t3);
 }
 
+// The call in the window, as a program would make it
+static void makeCall(struct T3* t3) {
+	struct T3Install* const in = t3->install;
+	const uint8_t* const w = in->l.window;
+	uint32_t stack = in->l.at;
+	move(t3, in->block, in->registers, REGISTERS, true);
+	t3->cpu = in->cpu;
+	move(t3, in->l.at, in->l.window, PALM_WINDOW_SIZE, true);
+	for (unsigned i = 0; i < palmHalf(w + PALM_COUNT); ++i) {
+		stack -= 2;
+		move(t3, stack, in->l.window + PALM_ARGUMENTS + i * 2, 2, true);
+	}
+	uint8_t top[4];
+	setWord(top, stack);
+	move(t3, in->block + A7, top, 4, true);
+	unsigned const number = palmHalf(w + PALM_CALL) & 0xfff;
+	uint32_t const routine = word(t3->ram + in->table + number * 4);
+	t3->cpu.r[1] = number;
+	t3->cpu.r[14] = (t3->hookAt + 2) | 1;
+	// (past the first of it, as the processor has it while that is run)
+	t3->cpu.r[15] = (routine & ~1u) + (routine & 1 ? 2 : 4);
+	t3->cpu.cpsr = (t3->cpu.cpsr & ~0x20u) | (routine & 1) << 5;
+}
+
+// The Zodiac finds a card that is in some time after its start, and then leaves what runs for its launcher. So before a game is
+// started the system's events are taken here, by its own routine, until it has mounted the card; the one that says to leave is
+// among them. Its answers come to a blank part of the ROM
+static void mount(struct T3* t3, bool on) {
+	struct T3Install* const in = t3->install;
+	uint32_t const blank = place(t3)->filter + sizeof(filter);
+	static const uint8_t nothing[4] = { 0xff, 0xff, 0xff, 0xff };
+	in->mounting = on;
+	setRoutine(t3, on ? noCode : in->was, on ? in->was : noCode);
+	setCode(t3, blank, on ? nothing : noCode, on ? noCode : nothing, 4);
+	t3->hookAt = ROM_AT + (on ? blank : place(t3)->event);
+}
+
+static void nextEvent(struct T3* t3) {
+	uint8_t* const w = t3->install->l.window;
+	uint32_t const event = t3->install->l.at + EVENT;
+	uint16_t const words[4] = { EVENT_WAIT, 0, event & 0xffff, event >> 16 };   // (the last is pushed first)
+	memset(w, 0, PALM_WINDOW_SIZE);
+	for (int i = 0; i < 4; ++i) {
+		w[PALM_ARGUMENTS + i * 2] = (uint8_t) (words[i] >> 8);
+		w[PALM_ARGUMENTS + i * 2 + 1] = (uint8_t) words[i];
+	}
+	w[PALM_COUNT + 1] = 4;
+	w[PALM_CALL] = 0xa0 | EVT_GET_EVENT >> 8;
+	w[PALM_CALL + 1] = EVT_GET_EVENT & 0xff;
+	makeCall(t3);
+}
+
+static bool mounted(struct T3* t3) {
+	struct T3Install* const in = t3->install;
+	in->quiet = t3->cardCommands == in->commands ? in->quiet + 1 : 0;
+	in->commands = t3->cardCommands;
+	return (in->commands && in->quiet >= CARD_QUIET) || ++in->events >= CARD_LONGEST;
+}
+
 static void hooked(struct T3* t3, bool first) {
 	struct T3Install* const in = t3->install;
 	struct PalmLoader* const l = &in->l;
@@ -201,6 +266,19 @@ static void hooked(struct T3* t3, bool first) {
 		}
 		memset(w, 0, PALM_WINDOW_SIZE);
 		l->at = (in->stack - BELOW - PALM_WINDOW_SIZE) & ~3u;
+		if (l->start && t3->zodiac && t3->card) {
+			mount(t3, true);
+			nextEvent(t3);
+			return;
+		}
+	} else if (in->mounting) {
+		++l->calls;
+		if (!mounted(t3)) {
+			nextEvent(t3);
+			return;
+		}
+		mount(t3, false);
+		memset(w, 0, PALM_WINDOW_SIZE);
 	} else {
 		// A call's answers, as a 68000 would write them
 		uint8_t now[REGISTERS];
@@ -218,32 +296,16 @@ static void hooked(struct T3* t3, bool first) {
 	}
 	++l->calls;
 	palmLoaderNext(l);
-	move(t3, in->block, in->registers, REGISTERS, true);
-	t3->cpu = in->cpu;
-	unsigned const count = palmHalf(w + PALM_COUNT);
-	if (count == 0xffff) {
-		if (l->start && (l->files->program >= 0 || l->files->card)) {
-			setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + place(t3)->filter);
-		}
-		hookOff(t3);
+	if (palmHalf(w + PALM_COUNT) != 0xffff) {
+		makeCall(t3);
 		return;
 	}
-	move(t3, l->at, w, PALM_WINDOW_SIZE, true);
-	uint32_t stack = l->at;
-	for (unsigned i = 0; i < count; ++i) {
-		stack -= 2;
-		move(t3, stack, w + PALM_ARGUMENTS + i * 2, 2, true);
+	move(t3, in->block, in->registers, REGISTERS, true);
+	t3->cpu = in->cpu;
+	if (l->start && (l->files->program >= 0 || l->files->card)) {
+		setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + place(t3)->filter);
 	}
-	uint8_t top[4];
-	setWord(top, stack);
-	move(t3, in->block + A7, top, 4, true);
-	unsigned const number = palmHalf(w + PALM_CALL) & 0xfff;
-	uint32_t const routine = word(t3->ram + in->table + number * 4);
-	t3->cpu.r[1] = number;
-	t3->cpu.r[14] = (t3->hookAt + 2) | 1;
-	// (past the first of it, as the processor has it while that is run)
-	t3->cpu.r[15] = (routine & ~1u) + (routine & 1 ? 2 : 4);
-	t3->cpu.cpsr = (t3->cpu.cpsr & ~0x20u) | (routine & 1) << 5;
+	hookOff(t3);
 }
 
 // One start of the system with the hook in its way
@@ -258,6 +320,7 @@ static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, boo
 	in.l.arm = true;
 	in.l.put = put;
 	in.l.machine = t3;
+	t3->cardCommands = 0;
 	memcpy(in.was, t3->rom + place(t3)->event, 4);
 	setRoutine(t3, in.was, noCode);
 	t3->install = &in;
@@ -271,6 +334,9 @@ static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, boo
 		}
 		t3Run(t3, T3_FRAME);
 		t3->chip.soundCount = 0;
+	}
+	if (in.mounting) {
+		mount(t3, false);
 	}
 	if (t3->hook) {
 		hookOff(t3);
