@@ -4,7 +4,8 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 
 // A memory card made for a Zodiac's game that has files of its own beside its program. Tapwave's library looks for them in
-// /PALM/Programs/<the program's name>-<its mark>/, so they go there, on a card with one partition of FAT16
+// /PALM/Programs/<the program's name>-<its mark>/, so they go there, or in the folder the program has written in it, on a card
+// with one partition of FAT16
 #include "files.h"
 
 #include "card.h"
@@ -210,6 +211,32 @@ static uint8_t* image(struct Tree* t, size_t* size) {
 	return card;
 }
 
+// The folder a program names itself, "/PALM/Programs/<name>/" somewhere in it; NULL when there is none
+static const char* ownFolder(const struct PalmDatabase* d, unsigned* length) {
+	static const char start[] = "/palm/programs/";
+	enum { START = sizeof(start) - 1 };
+	for (size_t at = 0; at + START < d->size; ++at) {
+		unsigned same = 0;
+		while (same < START && lower(d->data[at + same]) == (uint8_t) start[same]) {
+			++same;
+		}
+		if (same < START) {
+			continue;
+		}
+		const uint8_t* const name = d->data + at + START;
+		size_t const most = d->size - at - START;
+		unsigned n = 0;
+		while (n < most && n <= NAME_MOST && name[n] >= ' ' && name[n] < 0x7f && name[n] != '/' && name[n] != '%') {
+			++n;
+		}
+		if (n && n < most && n <= NAME_MOST && name[n] == '/') {
+			*length = n;
+			return (const char*) name;
+		}
+	}
+	return NULL;
+}
+
 void palmFilesMakeCard(struct PalmFiles* files) {
 	static const char programs[] = "PALM/Programs";
 	struct Tree tree = { NULL, 0, 0 };
@@ -227,8 +254,10 @@ void palmFilesMakeCard(struct PalmFiles* files) {
 	memcpy(named, name, length);
 	named[length] = '-';
 	memcpy(named + length + 1, d->data + CREATOR, 4);
+	unsigned ownLength = 0;
+	const char* const own = ownFolder(d, &ownLength);
 	int folder = nodeAt(&tree, -1, programs, sizeof(programs) - 1);
-	folder = folder < 0 ? -1 : node(&tree, folder, named, length + 5);
+	folder = folder < 0 ? -1 : node(&tree, folder, own ? own : named, own ? ownLength : length + 5);
 	bool good = folder >= 0;
 	for (int i = 0; good && i < files->looseCount; ++i) {
 		const struct PalmLoose* const l = &files->loose[i];

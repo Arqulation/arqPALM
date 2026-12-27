@@ -311,6 +311,7 @@ void w4200Reset(struct T3*);
 bool w4200Lies(const struct T3* t3);
 void w4200Draw(struct T3*);
 void w4200Run(struct T3*, uint32_t ticks);
+uint32_t w4200NextEvent(const struct T3*);   // in ticks
 uint8_t* w4200Memory(struct T3*, uint32_t at);
 uint32_t w4200Read(struct T3*, uint32_t at);
 void w4200Write(struct T3*, uint32_t at, uint32_t value, uint32_t mask);

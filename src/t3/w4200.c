@@ -32,6 +32,7 @@ enum {
 	// quarters of a dot; where to; and its size, which starts it. It comes from COVER_AT, as the other picture of a cover does
 	SCALE_STEP = 0x1048, SCALE_FROM = 0x1190, SCALE_TO = 0x1194, SCALE_SIZE = 0x1198, SCALE_HOW = 0x1220, SCALE_SHARP = 1, SCALE_OPERATION = 0x12c8,
 	TARGET_AT = 0x1004, TARGET_PITCH = 0x1008, BRUSH_COLOUR = 0x107c, CLIP_FIRST = 0x11bc, CLIP_END = 0x11c0,
+	INTERRUPTS_WANTED = 0x200, INTERRUPTS = 0x204, BLANK_BEGINS = 1,
 	SCREEN_CONTROL = 0x414, SCREEN_SIZE = 0x420, SCREEN_TOP = 0x428, SCREEN_STATUS = 0x54c, IN_BLANK = 0x400, SCREEN_AT = 0x418, SCREEN_PITCH = 0x41c, SCREEN_LOCK = 0x4d8,
 };
 
@@ -271,6 +272,7 @@ static void runRing(struct T3* t3) {
 	*reg(g, RING_READ) = end;
 }
 
+static void interruptPin(struct T3*);
 static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
 	if (number == CONVERTER_START && (value & ~*reg(&t3->w4200, number) & 0x400)) {
 		convert(&t3->w4200);
@@ -279,9 +281,11 @@ static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
 		*reg(&t3->w4200, RING_READ) = 0;
 	}
 	struct W4200* const g = &t3->w4200;
-	*reg(g, number) = value;
+	*reg(g, number) = number == INTERRUPTS ? *reg(g, number) & ~value : value;
 	if (number == RING_WRITTEN) {
 		runRing(t3);
+	} else if (number == INTERRUPTS || number == INTERRUPTS_WANTED) {
+		interruptPin(t3);
 	} else if (number == SCALE_SIZE) {
 		scale(t3);
 	}
@@ -293,10 +297,27 @@ static bool inBlank(struct W4200* g) {
 	return g->beam * (uint64_t) lines / T3_FRAME < (*reg(g, SCREEN_TOP) & 0x3ff);
 }
 
+// Its interrupts pull a pin of the MX1 low until they are put out, by writing them back. Only the one for the start of the blank
+// is known, which page flips wait for; it is taken to come only while it is wanted
+static void interruptPin(struct T3* t3) {
+	mx1Pin(t3, 0, 13, !(*reg(&t3->w4200, INTERRUPTS) & *reg(&t3->w4200, INTERRUPTS_WANTED)));
+}
+
 void w4200Run(struct T3* t3, uint32_t ticks) {
 	struct W4200* const g = &t3->w4200;
-	g->beam = (g->beam + ticks) % T3_FRAME;
+	g->beam += ticks;
+	if (g->beam >= T3_FRAME) {
+		g->beam %= T3_FRAME;
+		if (*reg(g, INTERRUPTS_WANTED) & BLANK_BEGINS) {
+			*reg(g, INTERRUPTS) |= BLANK_BEGINS;
+			interruptPin(t3);
+		}
+	}
 	g->converting = ticks < g->converting ? (uint16_t) (g->converting - ticks) : 0;
+}
+
+uint32_t w4200NextEvent(const struct T3* t3) {
+	return t3->w4200.registers[INTERRUPTS_WANTED / 4] & BLANK_BEGINS ? T3_FRAME - t3->w4200.beam : T3_FRAME;
 }
 
 static uint32_t readRegister(struct T3* t3, uint32_t number) {

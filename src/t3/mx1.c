@@ -401,6 +401,8 @@ uint32_t mx1NextEvent(const struct T3* t3) {
 			}
 		}
 	}
+	uint32_t const blank = w4200NextEvent(t3);
+	next = blank < next ? blank : next;
 	if (soundChannel(m) >= 0 && next > 512) {   // sound's end is seen soon after it
 		next = 512;
 	}
