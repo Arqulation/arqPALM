@@ -595,6 +595,9 @@ static void step(struct T3* t3, uint32_t* before) {
 			t3->cp.accumulator = *low | (uint64_t) (*high & 0xff) << 32;
 		}
 		return;
+	} else if (in->kind == I_BX && thumb && in->rm == 15) {
+		// BX PC from an address that isn't a word's: the chip leaves out the low bits, and games' code needs that
+		cpu->r[15] &= ~3u;
 	}
 	t3_stepExecute(t3, in);
 }

@@ -912,9 +912,11 @@ static void emitSwap(struct Compiler* c, const struct Inst* in) {
 // BX and BLX to a register.
 static void emitBx(struct Compiler* c, const struct Inst* in) {
 	struct Emitter* e = &c->e;
+	struct Inst from = *in;
+	from.address &= in->thumb ? ~3u : ~0u;   // (as step has it: BX PC goes to a whole word)
 	flush(c);
 	uint8_t* skip = condSkip(c, in->cond);
-	aMov(e, R0, guest(c, in->rm, R0, in));
+	aMov(e, R0, guest(c, in->rm, R0, &from));
 	if (in->link) {
 		storeGuestImm(c, 14, in->thumb ? (in->address + 2) | 1 : in->address + 4);
 	}
