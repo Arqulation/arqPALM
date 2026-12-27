@@ -64,10 +64,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How fast the left stick moves the stylus. R puts it down on the screen. On the Zodiac, whose own stick the left one is, "
 		"the right stick moves it, and R2 puts it down.",
 		NULL, "input", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
-	{ "arq_palm_unsigned", "Unsigned Zodiac Programs", NULL,
-		"The Zodiac refuses a program that uses its own features and lacks Tapwave's signature. Run starts those too, which a real "
+	{ "arq_palm_unsigned", "Run Unsigned Zodiac Programs", NULL,
+		"The Zodiac refuses a program that uses its own features and lacks Tapwave's signature. On starts those too, which a real "
 		"one doesn't. Applies when a game is loaded.",
-		NULL, "advanced", { { "disabled", "Refuse" }, { "enabled", "Run" }, { NULL, NULL } }, "disabled" },
+		NULL, "advanced", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 

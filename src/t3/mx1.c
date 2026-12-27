@@ -72,17 +72,17 @@ static void source(struct T3* t3, int number, bool on) {
 
 static uint32_t portLevels(const struct Mx1Port* p) { return (p->data & p->direction) | (p->in & ~p->direction); }
 
-// Each pin as its interrupt has it, turned over where that waits for a fall or a low one
+// Each pin as its interrupt has it: turned over where that waits for a fall or a low one, and only where it is let through
 static uint32_t portAsks(const struct Mx1Port* p) {
 	uint32_t turned = 0;
 	for (int i = 0; i < 32; ++i) {
 		turned |= (p->sense[i >> 4] >> (i & 15) * 2 & 1) << i;
 	}
-	return portLevels(p) ^ turned;
+	return (portLevels(p) ^ turned) & p->mask;
 }
 
-// The edges are looked for behind that turning: a pin that is low when its interrupt is told to wait for a fall has fallen. (The
-// system puts out what it gets that way, but not as it starts, and so finds a card that is already in)
+// The edges are looked for behind that: an interrupt that waits for a fall and is let through while its pin is low has its edge.
+// (So the system finds a card that is already in as it starts; elsewhere it puts such a one out)
 static void portMoved(struct T3* t3, int number, uint32_t before) {
 	static const uint8_t ints[4] = { INT_PORT_A, INT_PORT_B, INT_PORT_C, INT_PORT_D };
 	struct Mx1Port* const p = &t3->mx1.port[number];
