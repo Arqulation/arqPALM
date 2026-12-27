@@ -150,6 +150,7 @@ struct W4200 {
 	uint32_t samples[2];   // of its converter, the last to be read first
 	uint16_t stickX, stickY;
 	uint8_t sampleCount;
+	uint16_t converting;   // ticks until they are there
 	uint32_t card[128];   // its memory card part, which has no card yet
 	uint32_t beam;   // how far into its picture
 };

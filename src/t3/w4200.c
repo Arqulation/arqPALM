@@ -52,7 +52,11 @@ static void say(struct T3* t3, const char* what, uint32_t address, uint32_t valu
 	}
 }
 
-// The converter measures the stick, what is plugged in below, or the battery, and says with each sample what it is of
+// The converter measures the stick, what is plugged in below, or the battery, and says with each sample what it is of. How long
+// it takes is not known: 50 us a sample is taken here. That it takes some time matters. The system reads the stick at every
+// third of its looks at the buttons, 10 ms apart by one timer, and takes a direction for a press when a look is 10 ms after
+// the one before by another timer, which only the wait for the converter makes true.
+enum { CONVERSION = T3_CLOCK / 20000 };
 static void convert(struct W4200* g) {
 	g->sampleCount = 0;
 	switch (*reg(g, CONVERTER_INPUT) & 7) {
@@ -70,6 +74,7 @@ static void convert(struct W4200* g) {
 		g->sampleCount = 1;
 		break;
 	}
+	g->converting = (uint16_t) (g->sampleCount * CONVERSION);
 }
 
 static void setRegister(struct T3* t3, uint32_t number, uint32_t value);
@@ -291,6 +296,7 @@ static bool inBlank(struct W4200* g) {
 void w4200Run(struct T3* t3, uint32_t ticks) {
 	struct W4200* const g = &t3->w4200;
 	g->beam = (g->beam + ticks) % T3_FRAME;
+	g->converting = ticks < g->converting ? (uint16_t) (g->converting - ticks) : 0;
 }
 
 static uint32_t readRegister(struct T3* t3, uint32_t number) {
@@ -299,9 +305,9 @@ static uint32_t readRegister(struct T3* t3, uint32_t number) {
 	case CHIP:
 		return 0x57441002;
 	case CONVERTER_COUNT:
-		return (value & ~0x01f00000u) | (uint32_t) t3->w4200.sampleCount << 20;
+		return (value & ~0x01f00000u) | (t3->w4200.converting ? 0u : (uint32_t) t3->w4200.sampleCount << 20);
 	case CONVERTER_SAMPLES:
-		return t3->w4200.sampleCount ? t3->w4200.samples[--t3->w4200.sampleCount] : 0;
+		return t3->w4200.sampleCount && !t3->w4200.converting ? t3->w4200.samples[--t3->w4200.sampleCount] : 0;
 	case MEMORY_STATUS:
 		return value | 1;
 	case SCREEN_LOCK:   // nothing waits for the picture's end
