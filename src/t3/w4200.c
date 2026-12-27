@@ -28,6 +28,9 @@ enum {
 	DRAW_CONTROL = 0x106c, BITS_FRONT = 0x1240, BITS_BACK = 0x1244,
 	COVER_FROM = 0x1058, COVER_AT = 0x1060, COVER_PITCH = 0x1064, DRAW_MASK = 0x123c, SOURCE_AT = 0x11ac, SOURCE_PITCH = 0x11b0,
 	CONVERTER_INPUT = 0xd08, CONVERTER_START = 0xd0c, CONVERTER_COUNT = 0xd10, CONVERTER_SAMPLES = 0xd14,
+	// A picture made larger or smaller: how far to go on in the source for each dot, in 256ths, down and across; where from, in
+	// quarters of a dot; where to; and its size, which starts it. It comes from COVER_AT, as the other picture of a cover does
+	SCALE_STEP = 0x1048, SCALE_FROM = 0x1190, SCALE_TO = 0x1194, SCALE_SIZE = 0x1198, SCALE_HOW = 0x1220, SCALE_SHARP = 1, SCALE_OPERATION = 0x12c8,
 	TARGET_AT = 0x1004, TARGET_PITCH = 0x1008, BRUSH_COLOUR = 0x107c, CLIP_FIRST = 0x11bc, CLIP_END = 0x11c0,
 	SCREEN_CONTROL = 0x414, SCREEN_SIZE = 0x420, SCREEN_TOP = 0x428, SCREEN_STATUS = 0x54c, IN_BLANK = 0x400, SCREEN_AT = 0x418, SCREEN_PITCH = 0x41c, SCREEN_LOCK = 0x4d8,
 };
@@ -87,11 +90,10 @@ static uint16_t mix(unsigned operation, uint16_t brush, uint16_t source, uint16_
 }
 
 // One line of a picture, from its source when there is one.
-static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, const bool* clear) {
+static void drawLineBy(struct T3* t3, unsigned operation, int x, int y, int width, const uint16_t* source, const bool* clear) {
 	struct W4200* const g = &t3->w4200;
 	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), at = *reg(g, TARGET_AT) & 0xfffffe, pitch = *reg(g, TARGET_PITCH) & 0x3fff;
 	uint16_t const brush = (uint16_t) *reg(g, BRUSH_COLOUR), mask = (uint16_t) *reg(g, DRAW_MASK);
-	unsigned const operation = *reg(g, DRAW_CONTROL) >> 17 & 0xff;
 	if (y < (int) (first >> 16 & 0x3fff) || y >= (int) (end >> 16 & 0x3fff)) {
 		return;
 	}
@@ -110,6 +112,10 @@ static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* sou
 	}
 }
 
+static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, const bool* clear) {
+	drawLineBy(t3, *reg(&t3->w4200, DRAW_CONTROL) >> 17 & 0xff, x, y, width, source, clear);
+}
+
 static uint16_t blend(uint16_t over, uint16_t under, unsigned cover) {
 	unsigned out = 0;
 	for (unsigned at = 0; at < 16; at += at ? 6 : 5) {   // blue, green, red
@@ -117,6 +123,26 @@ static uint16_t blend(uint16_t over, uint16_t under, unsigned cover) {
 		out |= (((over >> at & most) * cover + (under >> at & most) * (15 - cover) + 7) / 15) << at;
 	}
 	return (uint16_t) out;
+}
+
+static void scale(struct T3* t3) {
+	struct W4200* const g = &t3->w4200;
+	uint32_t const from = *reg(g, SCALE_FROM), to = *reg(g, SCALE_TO), size = *reg(g, SCALE_SIZE), step = *reg(g, SCALE_STEP);
+	uint32_t const at = *reg(g, COVER_AT) & 0xfffffe, pitch = *reg(g, COVER_PITCH) & 0x3fff;
+	int const width = (int) (size >> 16 & 0xfff), height = (int) (size & 0xfff);
+	static uint16_t line[0x1000];
+	if (!(*reg(g, SCALE_HOW) & SCALE_SHARP)) {
+		say(t3, "unknown: smooth scale", *reg(g, SCALE_HOW), size);   // (drawn sharp)
+	}
+	for (int row = 0; row < height; ++row) {
+		uint32_t const y = ((from & 0xffff) << 6) + (uint32_t) row * (step >> 16);
+		for (int i = 0; i < width; ++i) {
+			uint32_t const x = ((from >> 16) << 6) + (uint32_t) i * (step & 0xffff);
+			const uint8_t* const p = w4200Memory(t3, at + ((y >> 8) * pitch + (x >> 8)) * 2);
+			line[i] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+		}
+		drawLineBy(t3, *reg(g, SCALE_OPERATION) >> 16 & 0xff, (int16_t) (to >> 16), (int16_t) to + row, width, line, NULL);
+	}
 }
 
 // Copies a part of a picture, from the side that keeps what is still to be copied
@@ -251,6 +277,8 @@ static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
 	*reg(g, number) = value;
 	if (number == RING_WRITTEN) {
 		runRing(t3);
+	} else if (number == SCALE_SIZE) {
+		scale(t3);
 	}
 }
 
