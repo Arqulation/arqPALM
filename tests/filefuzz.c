@@ -4,6 +4,8 @@
 
 // filefuzz <seconds> <file> ...: damages .prc, .pdb, .zip and memory (.ram) files in many ways and reads them. Built with
 // the address and undefined-behaviour checkers, it stops at the first wrong access. No system ROM is needed.
+#include "palm/card.h"
+#include "palm/disk.h"
 #include "palm/keep.h"
 #include "palm/palm.h"
 
@@ -28,8 +30,42 @@ static uint32_t touch(const uint8_t* p, size_t size) {
 	return sum;
 }
 
-static unsigned long databases, items, memories;
+static unsigned long databases, items, memories, cards;
 static volatile uint32_t sink;
+
+// A card, written to here and there, with what was written damaged and taken in again as a state or a kept memory is
+static void useCard(const uint8_t* image, size_t size) {
+	static struct PalmWritten kept;
+	struct PalmDisk disk = { 0 };
+	if (!palmDiskOpen(&disk, image, size)) {
+		return;
+	}
+	cards++;
+	uint8_t block[DISK_BLOCK];
+	for (int round = 0; round < 3; round++) {
+		for (uint32_t n = roll(40); n--;) {
+			memset(block, (int) roll(256), sizeof(block));
+			palmDiskWrite(&disk, roll(8) ? roll(disk.blocks) : roll(0xffffffff), block);
+		}
+		palmDiskErase(&disk, roll(disk.blocks), roll(disk.blocks) >> roll(16));
+		palmDiskSave(&disk, (uint8_t*) &kept, roll(2));
+		uint32_t* const words = (uint32_t*) &kept;
+		for (uint32_t n = roll(6); n--;) {
+			words[roll(3) ? 1 + roll(15) : (DISK_HEAD + DISK_BLOCK) / 4 + roll(64)] = roll(2) ? roll(0xffffffff) : roll(DISK_WRITTEN + 2);
+		}
+		if (roll(2)) {
+			palmDiskLoad(&disk, (const uint8_t*) &kept);
+		} else {
+			memcpy(disk.written, &kept, sizeof(kept));
+			palmDiskKept(&disk);
+		}
+		for (uint32_t n = 200; n--;) {
+			const uint8_t* const b = palmDiskBlock(&disk, roll(disk.blocks + 2));
+			sink += b ? touch(b, DISK_BLOCK) : 0;
+		}
+	}
+	palmDiskClose(&disk);
+}
 
 static void readAll(const uint8_t* data, size_t size) {
 	struct PalmFiles files;
@@ -45,6 +81,10 @@ static void readAll(const uint8_t* data, size_t size) {
 				sink += touch(item.data, item.size);
 			}
 		}
+	}
+	palmFilesMakeCard(&files);
+	if (files.card) {
+		useCard(files.card, files.cardSize);
 	}
 	palmFilesFree(&files);
 }
@@ -83,6 +123,6 @@ int main(int argc, char** argv) {
 			free(exact);
 		}
 	} while (time(NULL) < end);
-	printf("%lu files, %lu databases, %lu items, %lu memories read\n", tries, databases, items, memories);
+	printf("%lu files, %lu databases, %lu items, %lu memories, %lu cards read\n", tries, databases, items, memories, cards);
 	return 0;
 }

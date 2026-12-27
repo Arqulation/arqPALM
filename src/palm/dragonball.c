@@ -1072,7 +1072,7 @@ void dbLoaded(struct DbState* s) {
 	}
 	s->second &= 0x7fff;
 	s->asleep = s->asleep > 2 ? 0 : s->asleep;
-	s->wakeTicks = s->wakeTicks ? s->wakeTicks : 1;
+	s->wakeTicks = s->asleep == 2 && !s->wakeTicks ? 1 : s->wakeTicks;
 	s->level &= 7;
 	s->fifoCount = s->fifoCount > 5 ? 5 : s->fifoCount;
 	s->spi1RxCount = s->spi1RxCount > 8 ? 8 : s->spi1RxCount;

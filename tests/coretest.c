@@ -68,6 +68,9 @@ static float sensorInput(unsigned port, unsigned id) {
 	return v[id];
 }
 
+// CORETEST_AHEAD=n: after every frame up to the state, n more are run and taken back, as RetroArch's run-ahead does
+static bool goingAhead;
+
 static bool environment(unsigned cmd, void* data) {
 	switch (cmd) {
 	// CORETEST_UNSEEN: every frame but the one dumped runs with video off, as fast-forward's skipped ones
@@ -84,6 +87,9 @@ static bool environment(unsigned cmd, void* data) {
 		((struct retro_sensor_interface*) data)->set_sensor_state = sensorState;
 		((struct retro_sensor_interface*) data)->get_sensor_input = sensorInput;
 		return getenv("CORETEST_SENSOR") || getenv("CORETEST_GYRO");
+	case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+		*(enum retro_savestate_context*) data = goingAhead ? RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE : RETRO_SAVESTATE_CONTEXT_NORMAL;
+		return true;
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
 		if (!getenv("CORETEST_LOG")) {
 			return false;
@@ -470,6 +476,9 @@ int main(int argc, char** argv) {
 	if (getenv("CORETEST_DISK")) {
 		sscanf(getenv("CORETEST_DISK"), "%u:%u", &diskAt, &diskIndex);
 	}
+	int const ahead = getenv("CORETEST_AHEAD") ? atoi(getenv("CORETEST_AHEAD")) : 0;
+	size_t const aheadSize = ahead ? p_retro_serialize_size() : 0;
+	void* const aheadState = ahead ? malloc(aheadSize) : NULL;
 	for (frame = 0; frame < start; frame++) {
 		if (diskAt && disk.set_eject_state && frame == diskAt) {
 			disk.set_eject_state(true);
@@ -479,7 +488,24 @@ int main(int argc, char** argv) {
 		}
 		cheatsAt(frame);
 		p_retro_run();
+		if (ahead) {
+			goingAhead = true;
+			bool good = p_retro_serialize(aheadState, aheadSize);
+			unsigned const now = frame;
+			frame = UINT32_MAX;   // (no picture of these is wanted)
+			for (int i = 0; i < ahead; i++) {
+				p_retro_run();
+			}
+			frame = now;
+			good = good && p_retro_unserialize(aheadState, aheadSize);
+			goingAhead = false;
+			if (!good) {
+				printf("RUN-AHEAD FAILED at frame %u\n", frame);
+				return 1;
+			}
+		}
 	}
+	free(aheadState);
 	dumpingSound = false;
 	if (pcm) {
 		fclose(pcm); // now, so a sanitizer's early exit cannot cut the file short
