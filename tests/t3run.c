@@ -9,6 +9,7 @@
 //   KEEP=file its memory, as the core keeps it: gone on from when it is there, and written at the end after leaving the game
 //   SOUND=file what it plays, 48,000 stereo pairs a second
 //   CARDOUT=file the card made for a Zodiac's game
+//   SLOT1=1   the card goes in the Zodiac's first slot
 //   PCS=1     where it is at each second
 //   SPEED=1   what each second took, and its last picture
 #include "palm/files.h"
@@ -123,6 +124,7 @@ int main(int argc, char** argv) {
 		free(kept);
 		fclose(f);
 	}
+	t3->cardFirst = getenv("SLOT1") != NULL;
 	// CARD=file is the image of a memory card, in a zip or not
 	static struct PalmFiles inserted;
 	if (getenv("CARD") && (f = fopen(getenv("CARD"), "rb"))) {
@@ -263,6 +265,16 @@ int main(int argc, char** argv) {
 	}
 	if (sound) {
 		fclose(sound);
+	}
+	if (t3->card.blocks) {
+		uint64_t mark = 0xcbf29ce484222325ull;
+		for (uint32_t b = 0; b < t3->card.blocks; ++b) {
+			const uint8_t* const block = palmDiskBlock(&t3->card, b);
+			for (int k = 0; k < 512; ++k) {
+				mark = (mark ^ (block ? block[k] : 0)) * 0x100000001b3ull;
+			}
+		}
+		printf("card at the end: %u blocks, %u commands, %016llx\n", t3->card.blocks, t3->cardCommands, (unsigned long long) mark);
 	}
 	if (getenv("KEEP")) {
 		static struct PalmKeep keep;
