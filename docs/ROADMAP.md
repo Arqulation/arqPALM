@@ -66,5 +66,6 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [ ] Its speed measured on every handheld
 - [x] The Zodiac to its launcher: the MX1's units, and the graphics chip, whose commands were worked out from what its driver sends
 - [x] The Zodiac in the core: games, saves, states, the stick and the buttons, and the recompilers
-- [ ] The Zodiac's card slots, where most of its own games have their data
+- [x] The Zodiac's second card slot, and a card made from the files that come with a game
+- [ ] The Zodiac's first card slot, which is on its graphics chip, and cards that can be written
 - [ ] The rest of its graphics chip: smooth scaling, its 3D side, whatever its own games use
