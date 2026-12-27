@@ -148,14 +148,23 @@ static void dmaEnds(struct T3* t3, int number) {
 	dmaLine(t3);
 }
 
-static void dmaPuts(struct T3* t3, uint32_t physical, uint8_t byte) {
+// Every kind of memory lies in one piece at least up to the next page's start
+enum { DMA_PAGE = 4096 };
+
+static void dmaPuts(struct T3* t3, uint32_t physical, const uint8_t* from, uint32_t count) {
 	uint8_t* const to = mx1Memory(t3, physical, true);
 	if (to) {
 		uint32_t const page = (uint32_t) (to - t3->ram) >> 12;
-		*to = byte;
+		if (to > from && to < from + count) {   // what it wrote is what it reads next
+			for (uint32_t i = 0; i < count; ++i) {
+				to[i] = from[i];
+			}
+		} else {
+			memmove(to, from, count);
+		}
 		t3->touched[page] = 0xff;
 		if (t3->codePages && t3->codePages[page]) {
-			t3JitWrote(t3, (uint32_t) (to - t3->ram), 1);
+			t3JitWrote(t3, (uint32_t) (to - t3->ram), count);
 		}
 	}
 }
@@ -173,11 +182,14 @@ static void dmaStarts(struct T3* t3, int number) {
 	if (r[DMA_CONTROL] & 0x3e00) {
 		say(t3, "dma of a kind not known", r[DMA_FROM], r[DMA_CONTROL]);
 	}
-	for (uint32_t i = 0; i < count; ++i) {
+	for (uint32_t i = 0; i < count;) {
+		uint32_t const in = DMA_PAGE - (r[DMA_FROM] + i) % DMA_PAGE, out = DMA_PAGE - (r[DMA_TO] + i) % DMA_PAGE;
+		uint32_t const most = in < out ? in : out, part = count - i < most ? count - i : most;
 		const uint8_t* const from = mx1Memory(t3, r[DMA_FROM] + i, false);
 		if (from) {
-			dmaPuts(t3, r[DMA_TO] + i, *from);
+			dmaPuts(t3, r[DMA_TO] + i, from, part);
 		}
+		i += part;
 	}
 	dmaEnds(t3, number);
 }
@@ -284,7 +296,8 @@ static void cardMoves(struct T3* t3) {
 				const uint8_t* const from = mx1Memory(t3, t3->mx1.dma.channel[i].from + done, false);
 				cardGives(t3, from ? *from : 0);
 			} else {
-				dmaPuts(t3, t3->mx1.dma.channel[i].to + done, cardTakes(t3));
+				uint8_t const byte = cardTakes(t3);
+				dmaPuts(t3, t3->mx1.dma.channel[i].to + done, &byte, 1);
 			}
 		}
 		if (t3->mx1.dma.channel[i].done >= count) {

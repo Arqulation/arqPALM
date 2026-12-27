@@ -84,35 +84,76 @@ static void setRegister(struct T3* t3, uint32_t number, uint32_t value);
 // of another picture to see
 enum { PICTURE_BITS = 0, PICTURE_BITS_CLEAR = 1, PICTURE_COLOURS = 11, PICTURE_COVER = 13 };
 
-// Every raster operation is a table of what comes out for each of the eight mixes of brush, source and what was there
-static uint16_t mix(unsigned operation, uint16_t brush, uint16_t source, uint16_t there) {
-	uint16_t out = 0;
-	for (unsigned i = 0; i < 8; ++i) {
-		if (operation >> i & 1) {
-			out |= (uint16_t) ((i & 4 ? brush : ~brush) & (i & 2 ? source : ~source) & (i & 1 ? there : ~there));
+// How many dots from an address lie in one piece of memory: up to the next page's start
+static int together(uint32_t at, int width) {
+	int const most = at % 4096 == 4095 ? 1 : (int) (4096 - at % 4096) / 2;
+	return width < most ? width : most;
+}
+
+// A line of dots; those where there is no memory are 0
+static void readLine(struct T3* t3, uint32_t at, int width, uint16_t* line) {
+	for (int part; width > 0; width -= part, line += part, at += (uint32_t) part * 2) {
+		part = together(at, width);
+		const uint8_t* const p = w4200Memory(t3, at);
+		if (p) {
+			memcpy(line, p, (size_t) part * 2);
+		} else {
+			memset(line, 0, (size_t) part * 2);
 		}
 	}
-	return out;
+}
+
+// Every raster operation is a table of what comes out for each of the eight mixes of brush, source and what was there. The brush
+// is the same for a whole line, which leaves four: the bits that come out where the source is set or not, and what was there is
+// set or not. A bit that the mask leaves out stays as it was
+struct Mix { uint16_t setSet, setClear, clearSet, clearClear; };
+static struct Mix mixOf(unsigned operation, uint16_t brush, uint16_t mask) {
+	uint16_t out[4];
+	for (unsigned i = 0; i < 4; ++i) {
+		uint16_t const bits = (uint16_t) ((operation >> (4 + i) & 1 ? brush : 0) | (operation >> i & 1 ? ~brush : 0));
+		out[i] = (uint16_t) ((bits & mask) | (i & 1 ? ~mask : 0));
+	}
+	return (struct Mix) { out[3], out[2], out[1], out[0] };
+}
+
+static void mixLine(struct Mix m, uint16_t* restrict to, const uint16_t* restrict source, const bool* restrict clear, int width) {
+	if (!source) {
+		for (int i = 0; i < width; ++i) {
+			to[i] = (uint16_t) ((to[i] & m.clearSet) | (~to[i] & m.clearClear));
+		}
+	} else if (clear) {
+		for (int i = 0; i < width; ++i) {
+			uint16_t const s = source[i], t = to[i];
+			uint16_t const out = (uint16_t) ((t & ((s & m.setSet) | (~s & m.clearSet))) | (~t & ((s & m.setClear) | (~s & m.clearClear))));
+			to[i] = clear[i] ? t : out;
+		}
+	} else if (m.setSet == 0xffff && m.setClear == 0xffff && !m.clearSet && !m.clearClear) {
+		memcpy(to, source, (size_t) width * 2);
+	} else {
+		for (int i = 0; i < width; ++i) {
+			uint16_t const s = source[i], t = to[i];
+			to[i] = (uint16_t) ((t & ((s & m.setSet) | (~s & m.clearSet))) | (~t & ((s & m.setClear) | (~s & m.clearClear))));
+		}
+	}
 }
 
 // One line of a picture, from its source when there is one.
 static void drawLineBy(struct T3* t3, unsigned operation, int x, int y, int width, const uint16_t* source, const bool* clear) {
 	struct W4200* const g = &t3->w4200;
-	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), at = *reg(g, TARGET_AT) & 0xfffffe, pitch = *reg(g, TARGET_PITCH) & 0x3fff;
-	uint16_t const brush = (uint16_t) *reg(g, BRUSH_COLOUR), mask = (uint16_t) *reg(g, DRAW_MASK);
+	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), pitch = *reg(g, TARGET_PITCH) & 0x3fff;
+	int const left = (int) (first & 0x3fff), right = (int) (end & 0x3fff);
 	if (y < (int) (first >> 16 & 0x3fff) || y >= (int) (end >> 16 & 0x3fff)) {
 		return;
 	}
-	for (int i = 0; i < width; ++i) {
-		if (x + i < (int) (first & 0x3fff) || x + i >= (int) (end & 0x3fff) || (clear && clear[i])) {
-			continue;
-		}
-		uint8_t* const p = w4200Memory(t3, at + ((uint32_t) y * pitch + (uint32_t) (x + i)) * 2);
+	int i = x < left ? left - x : 0;
+	width = x + width > right ? right - x : width;
+	struct Mix const m = mixOf(operation, (uint16_t) *reg(g, BRUSH_COLOUR), (uint16_t) *reg(g, DRAW_MASK));
+	for (int part; i < width; i += part) {
+		uint32_t const at = (*reg(g, TARGET_AT) & 0xfffffe) + ((uint32_t) y * pitch + (uint32_t) (x + i)) * 2;
+		part = together(at, width - i);
+		uint8_t* const p = w4200Memory(t3, at);
 		if (p) {
-			uint16_t there;
-			memcpy(&there, p, 2);
-			uint16_t const out = (uint16_t) ((mix(operation, brush, source ? source[i] : 0, there) & mask) | (there & ~mask));
-			memcpy(p, &out, 2);
+			mixLine(m, (uint16_t*) p, source ? source + i : NULL, clear ? clear + i : NULL, part);
 			t3->touched[(p - t3->ram) >> 12] = 0xff;
 		}
 	}
@@ -162,9 +203,8 @@ static void copy(struct T3* t3, uint32_t from, uint32_t to, uint32_t size, bool 
 	static bool out[0x1000];
 	for (int i = 0; i < height; ++i) {
 		int const row = upwards ? height - 1 - i : i;
-		for (int j = 0; j < width; ++j) {
-			const uint8_t* const p = w4200Memory(t3, at + ((fromY + (uint32_t) row) * pitch + fromX + (uint32_t) j) * 2);
-			line[j] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
+		readLine(t3, at + ((fromY + (uint32_t) row) * pitch + fromX) * 2, width, line);
+		for (int j = 0; clear && j < width; ++j) {
 			out[j] = line[j] == clearColour;
 		}
 		drawLine(t3, x, y + row, width, line, clear ? out : NULL);
@@ -372,10 +412,7 @@ void w4200Draw(struct T3* t3) {
 	t3->width = turned ? T3_HEIGHT : T3_WIDTH;
 	t3->height = turned ? T3_WIDTH : T3_HEIGHT;
 	for (int y = 0; y < t3->height; ++y) {
-		for (int x = 0; x < t3->width; ++x) {
-			const uint8_t* const p = w4200Memory(t3, from + (uint32_t) y * pitch + (uint32_t) x * 2);
-			t3->picture[y * t3->width + x] = p ? (uint16_t) (p[0] | p[1] << 8) : 0;
-		}
+		readLine(t3, from + (uint32_t) y * pitch, t3->width, &t3->picture[y * t3->width]);
 	}
 }
 
