@@ -19,7 +19,13 @@ enum { CONTROL_MMU = 1, CONTROL_ALIGN = 2, CONTROL_SYSTEM = 1 << 8, CONTROL_ROM 
 // Stands in the pipeline for code that couldn't be fetched: it faults if it is reached
 enum { NO_CODE = 0xe7f000f0 };
 // The timers' count
-enum { TIMER = 0x40a00010 };
+enum { TIMER = 0x40a00010, ZODIAC_TIMER1 = 0x00202010, ZODIAC_TIMER2 = 0x00203010, ZODIAC_SCREEN_STATUS = W4200_AT + 0x1054c };
+
+// Registers read over and over where the system or a game waits: they are the same for the whole slice, and reading them
+// changes nothing
+static bool standsStill(const struct T3* t3, uint32_t physical) {
+	return t3->zodiac ? physical == ZODIAC_TIMER1 || physical == ZODIAC_TIMER2 || physical == ZODIAC_SCREEN_STATUS : physical == TIMER;
+}
 
 static void forgetSet(struct T3* t3, struct T3Pages* set) {
 	struct T3Page* const pages = &set->page[0][0][0];
@@ -310,8 +316,7 @@ uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSi
 	if ((address & (size - 1)) || !t3Translate(t3, address, false, privileged(t3), &physical, &status)) {
 		return 0;
 	}
-	if (physical == TIMER && size == 4) {
-		// Read over and over where the system waits; it is the same for the whole slice, and reading it changes nothing
+	if (size == 4 && standsStill(t3, physical)) {
 		return 1ull << 32 | t3ChipRead(t3, physical, 4);
 	}
 	const uint8_t* const host = t3Memory(t3, physical, false);
