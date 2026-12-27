@@ -64,6 +64,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How fast the left stick moves the stylus. R puts it down on the screen. On the Zodiac, whose own stick the left one is, "
 		"the right stick moves it, and R2 puts it down.",
 		NULL, "input", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
+	{ "arq_palm_unsigned", "Unsigned Zodiac Programs", NULL,
+		"The Zodiac refuses a program that uses its own features and lacks Tapwave's signature. Run starts those too, which a real "
+		"one doesn't. Applies when a game is loaded.",
+		NULL, "advanced", { { "disabled", "Refuse" }, { "enabled", "Run" }, { NULL, NULL } }, "disabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -71,6 +75,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The handheld." },
 	{ "video", "Video", "The screen." },
 	{ "input", "Input", "The buttons and the stylus." },
+	{ "advanced", "Advanced", "What is rarely needed." },
 	{ NULL, NULL, NULL },
 };
 static struct retro_core_options_v2 options = { categories, optionDefinitions };
@@ -647,6 +652,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	if (!t3) {
 		palmPower(&palm);
+	} else if (optionIs(environ_cb, "arq_palm_unsigned", "enabled")) {
+		t3TakeUnsigned(t3);
 	}
 	greyTold = palm.wantsGrey = false;
 	setKeepPath(game && game->path ? game->path : "arqPALM");

@@ -63,7 +63,8 @@ The Tungsten T3's is `palmos52-en-t3.rom`, the 16 MB of its whole flash. It has 
 
 The Zodiac's is version 1.1, `Tapwave Zodiac (USA) (v1.1).rom`, of 8,192,000 bytes. Its screen has 256 or 65,536 colours and no
 fewer, so a few older games that ask for four greys stop with a message, as they do on a real one. Its system wants a
-signature in every program that uses its own features, and says so when there is none. Its card slots don't work here yet.
+signature in every program that uses its own features, and refuses one without; the option Unsigned Zodiac Programs lets
+those run too. Its card slots don't work here yet.
 
 The other machines' ROMs are known by the names MAME has them under; when one is missing, the message names it. The
 IIIc's early 3.5 ROM isn't enough by itself: it lacks the boot program that a real one has before it.

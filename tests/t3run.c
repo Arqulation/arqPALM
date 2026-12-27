@@ -107,6 +107,9 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "no state\n");
 		return 1;
 	}
+	if (getenv("UNSIGNED")) {
+		t3TakeUnsigned(t3);
+	}
 	bool resumed = false;
 	if (getenv("KEEP") && (f = fopen(getenv("KEEP"), "rb"))) {
 		size_t const most = 80 << 20;

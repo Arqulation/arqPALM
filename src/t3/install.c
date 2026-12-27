@@ -127,14 +127,32 @@ static bool move(struct T3* t3, uint32_t at, uint8_t* data, uint32_t size, bool 
 static bool put(void* machine, uint32_t to, const void* data, uint32_t size) { return move(machine, to, (uint8_t*) data, size, true); }
 
 // The start of the event routine: in the ROM, and in memory once it was copied there
-static void setRoutine(struct T3* t3, const uint8_t* was, const uint8_t* now) {
+// (and where the system has copied it to)
+static void setCode(struct T3* t3, uint32_t offset, const void* was, const void* now, size_t size) {
 	const struct Place* const at = place(t3);
-	memcpy(t3->rom + at->event, now, 4);
-	if (at->event < at->copied && !memcmp(t3->ram + at->copy + at->event, was, 4)) {
-		memcpy(t3->ram + at->copy + at->event, now, 4);
-		t3->touched[(at->copy + at->event) >> 12] = 0xff;
+	memcpy(t3->rom + offset, now, size);
+	if (offset < at->copied && !memcmp(t3->ram + at->copy + offset, was, size)) {
+		memcpy(t3->ram + at->copy + offset, now, size);
+		t3->touched[(at->copy + offset) >> 12] = 0xff;
 	}
 	t3JitFlush(t3);
+}
+
+static void setRoutine(struct T3* t3, const uint8_t* was, const uint8_t* now) { setCode(t3, place(t3)->event, was, now, 4); }
+
+// The Zodiac's system has one routine that says whether a program's signature is good, and one for whoever calls Tapwave's
+// own functions: the code that does lies in a program with a good one, or has one of its own when it runs from memory. With
+// these both say yes, and the second still gives its caller the answer it checks
+void t3TakeUnsigned(struct T3* t3) {
+	static const struct { uint32_t at; uint8_t now[8]; } places[] = {
+		{ 0xa3fa8, { 0x01, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1 } },   // mov r0, #1; bx lr
+		{ 0xa503c, { 0x01, 0x40, 0xa0, 0xe3, 0x84, 0x00, 0x00, 0xea } },   // mov r4, #1; b its end
+	};
+	for (unsigned i = 0; t3->zodiac && i < sizeof(places) / sizeof(*places); ++i) {
+		uint8_t was[8];
+		memcpy(was, t3->rom + places[i].at, sizeof(was));
+		setCode(t3, places[i].at, was, places[i].now, sizeof(was));
+	}
 }
 static const uint8_t noCode[4] = { T3_NO_CODE & 0xff, T3_NO_CODE >> 8, T3_NO_CODE & 0xff, T3_NO_CODE >> 8 };
 
