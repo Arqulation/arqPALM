@@ -184,6 +184,8 @@ struct T3Pages {
 	uint16_t taken[T3_TAKEN];
 	unsigned takenCount;
 	uint32_t domains;
+	// [privileged]: where a register that stands still for a slice was last read (cpu.c), the KB it is in and that KB's place
+	struct { uint32_t tag, physical; } still[2];
 	// How many of the pages with compiled code were found where they were, and when (jit.c)
 	uint32_t checked, checkedAt;
 };

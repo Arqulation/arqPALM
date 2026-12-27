@@ -39,6 +39,7 @@ static void forgetSet(struct T3* t3, struct T3Pages* set) {
 		}
 	}
 	set->takenCount = 0;
+	set->still[0].tag = set->still[1].tag = NO_PAGE;
 	set->domains = t3->cp.domains;
 }
 
@@ -313,17 +314,29 @@ static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int
 
 uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSigned) {
 	uint32_t physical, status;
-	if ((address & (size - 1)) || !t3Translate(t3, address, false, privileged(t3), &physical, &status)) {
+	if (address & (size - 1)) {
+		return 0;
+	}
+	bool const p = privileged(t3);
+	if (size == 4 && t3->pages->still[p].tag == (address & ~1023u)) {
+		physical = t3->pages->still[p].physical | (address & 1023);
+		if (standsStill(t3, physical)) {
+			return 1ull << 32 | t3ChipRead(t3, physical, 4);
+		}
+	}
+	if (!t3Translate(t3, address, false, p, &physical, &status)) {
 		return 0;
 	}
 	if (size == 4 && standsStill(t3, physical)) {
+		t3->pages->still[p].tag = address & ~1023u;   // (rights are for a KB at least)
+		t3->pages->still[p].physical = physical & ~1023u;
 		return 1ull << 32 | t3ChipRead(t3, physical, 4);
 	}
 	const uint8_t* const host = t3Memory(t3, physical, false);
 	if (!host) {
 		return 0;
 	}
-	keepPage(t3, address, false, privileged(t3));
+	keepPage(t3, address, false, p);
 	uint32_t value = loadHost(host, (int) size);
 	if (isSigned) {
 		value = size == 1 ? (uint32_t) (int8_t) value : (uint32_t) (int16_t) value;
