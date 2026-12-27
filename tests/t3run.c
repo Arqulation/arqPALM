@@ -4,7 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 // Runs the Tungsten T3 without a screen: t3run <rom> <frames of a 60th> [picture.ppm]
 //   LOG=n     prints the first n accesses to the chip (repeats of one from one place count once), and faults
-//   ONLY=call  prints all of one kind instead: call is what the system was asked while a game is put in
+//   ONLY=call  prints all of one kind instead, or of several: call is what the system was asked while a game is put in
 //   LOGFROM=n from this instruction on
 //   KEEP=file its memory, as the core keeps it: gone on from when it is there, and written at the end after leaving the game
 //   SOUND=file what it plays, 48,000 stereo pairs a second
@@ -62,7 +62,7 @@ static void called(struct T3* t3, bool first) {
 
 static void say(struct T3* t3, const char* what, uint32_t address, uint32_t value) {
 	if (only) {
-		if (!strcmp(what, only)) {
+		if (strstr(only, what)) {
 			printf("%s %x = %08x\n", what, address, value);
 		}
 		return;
