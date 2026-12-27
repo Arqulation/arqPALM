@@ -10,6 +10,7 @@
 //   SOUND=file what it plays, 48,000 stereo pairs a second
 //   CARDOUT=file the card made for a Zodiac's game
 //   PCS=1     where it is at each second
+//   SPEED=1   what each second took, and its last picture
 #include "palm/files.h"
 #include "palm/keep.h"
 #include "t3/t3.h"
@@ -18,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <zlib.h>
 
 static long logs;
 static bool everything;   // also what was the same the last time
@@ -237,6 +239,12 @@ int main(int argc, char** argv) {
 		t3Sound(t3, heard, pairs);
 		if (sound) {
 			fwrite(pairs, sizeof(pairs), 1, sound);
+		}
+		if (getenv("SPEED") && i % 60 == 59) {
+			static uint64_t runBefore;
+			t3Draw(t3);
+			printf("second %d: %.2f ms a frame, %.1f million instructions, picture %08lx\n", i / 60, second / 60, (double) (run - runBefore) / 1e6, crc32(0, (const Bytef*) t3->picture, sizeof(t3->picture)));
+			runBefore = run;
 		}
 		if (getenv("PCS") && i % 60 == 0) {
 			printf("second %d pc %08x lr %08x cpsr %08x mmu %x%s%s\n", i / 60, t3->cpu.r[15], t3->cpu.r[14], t3->cpu.cpsr, t3->cp.control, t3->idle ? " idle" : "", t3->asleep ? " asleep" : "");

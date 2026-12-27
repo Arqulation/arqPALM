@@ -17,6 +17,7 @@ enum {
 	MAX_INSTS = 64,
 	MAX_BLOCKS = 1 << 15,
 	MAX_SITES = 1 << 19,
+	SITE_CACHE_SIZE = 1024,
 	// The code memory, the backend's shared routines first and blocks after them. A block takes at most BLOCK_ROOM; with less
 	// left, the code memory is emptied
 	CODE_SIZE = 32 << 20,
@@ -146,6 +147,7 @@ struct T3Jit {
 	struct PageBlocks pages[RAM_PAGES];
 	struct JitSite* sites;
 	uint32_t siteCount;
+	const struct JitSite* siteCache[SITE_CACHE_SIZE];   // what was last found for an address (its low bits)
 	struct CodeMap* maps;
 	uint32_t mapCount, mapCapacity;
 	// Another number whenever they may be elsewhere (struct T3Pages's checkedAt)

@@ -114,6 +114,7 @@ void t3JitFlush(struct T3* t3) {
 	}
 	memset(t3->codePages, 0, RAM_PAGES);
 	j->siteCount = 0;
+	memset(j->siteCache, 0, sizeof(j->siteCache));
 	j->mapCount = 0;
 	++j->mapsAt;
 	j->codeNext = j->codeStart;
@@ -167,7 +168,12 @@ void jitAddSite(struct T3Jit* j, const uint8_t* at, uint32_t pc, unsigned before
 	}
 }
 
-static const struct JitSite* findSite(const struct T3Jit* j, uint32_t at) {
+// (Device registers are read and written this way, from few places and very often: those are kept at hand)
+static const struct JitSite* findSite(struct T3Jit* j, uint32_t at) {
+	const struct JitSite** const cached = &j->siteCache[at / 4 % SITE_CACHE_SIZE];
+	if (*cached && (*cached)->at == at) {
+		return *cached;
+	}
 	uint32_t low = 0, high = j->siteCount;
 	while (high - low > 1) {
 		uint32_t const middle = (low + high) / 2;
@@ -177,7 +183,7 @@ static const struct JitSite* findSite(const struct T3Jit* j, uint32_t at) {
 			high = middle;
 		}
 	}
-	return &j->sites[low];
+	return *cached = &j->sites[low];
 }
 
 static struct LinkSites* linkSites(struct JitCore* c, uint32_t key, bool add) {
