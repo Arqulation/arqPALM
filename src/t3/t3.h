@@ -294,6 +294,9 @@ void t3SlotReset(struct T3*);
 void t3SlotLoaded(struct T3*);
 uint16_t t3SlotRead(struct T3*, uint32_t at);
 void t3SlotWrite(struct T3*, uint32_t at, uint16_t value);
+// The card itself, for another slot: a command, and whether it did something about it (its answer is in the slot); a byte of data
+bool t3CardCommand(struct T3*, uint8_t number, uint32_t argument);
+uint8_t t3CardByte(struct T3*);
 
 // chip.c
 void t3ChipReset(struct T3*);

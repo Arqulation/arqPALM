@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 
-// The memory card's slot: a Winbond W86L488 on the chip's third memory bank, by what the system's driver does with it, and
-// behind it an SD card in the SD specification's own mode, of four data lines. The card is an image that is only read.
+// The T3's memory card slot: a Winbond W86L488 on the chip's third memory bank, by what the system's driver does with it, and
+// behind it an SD card in the SD specification's own mode, of four data lines. The card is an image that is only read; the Zodiac's
+// slot has the same one (mx1.c).
 #include "t3.h"
 
 #include "palm/card.h"
@@ -237,22 +238,26 @@ static bool obey(struct T3* t3, uint8_t number, uint32_t argument) {
 	return false;
 }
 
-static void command(struct T3* t3) {
+bool t3CardCommand(struct T3* t3, uint8_t number, uint32_t argument) {
 	struct T3Slot* const s = &t3->slot;
-	uint8_t const number = s->command[0] >> 8 & 63;
-	uint32_t const argument = (uint32_t) (s->command[0] & 0xff) << 24 | (uint32_t) s->command[1] << 8 | s->command[2] >> 8;
 	bool silent = number == 0;
 	s->answerSize = s->answerAt = 0;
 	if (t3->card) {
 		silent = obey(t3, number, argument);
 	}
-	s->events |= s->answerSize || silent ? ANSWERED : TIMEOUT;
 	if (t3->log) {
 		t3->log(t3, "card command", number, argument);
 	}
+	return s->answerSize || silent;
 }
 
-static uint8_t dataByte(struct T3* t3) {
+static void command(struct T3* t3) {
+	struct T3Slot* const s = &t3->slot;
+	uint32_t const argument = (uint32_t) (s->command[0] & 0xff) << 24 | (uint32_t) s->command[1] << 8 | s->command[2] >> 8;
+	s->events |= t3CardCommand(t3, s->command[0] >> 8 & 63, argument) ? ANSWERED : TIMEOUT;
+}
+
+uint8_t t3CardByte(struct T3* t3) {
 	struct T3Slot* const s = &t3->slot;
 	uint8_t byte = 0;
 	if (!s->left) {
@@ -293,8 +298,8 @@ uint16_t t3SlotRead(struct T3* t3, uint32_t at) {
 	case CONTROL:
 		return s->control | (s->answerAt < s->answerSize ? HAS_ANSWER : 0);
 	case DATA:
-		value = (uint16_t) (dataByte(t3) << 8);
-		value |= dataByte(t3);
+		value = (uint16_t) (t3CardByte(t3) << 8);
+		value |= t3CardByte(t3);
 		interrupts(t3);
 		return value;
 	case EVENTS:
