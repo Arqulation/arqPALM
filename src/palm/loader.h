@@ -25,7 +25,16 @@ struct PalmLoader {
 	bool arm;             // Palm OS 5
 	// What the digitiser says at two points, and where they are, each x and y; NULL for the older machines'
 	const uint16_t* pen;
-	const uint16_t* touches;   // and what its chip read there: x and y, and those as the system has them before that
+	// And what else the system keeps of it: a program's settings
+	struct PalmSetting {
+		uint32_t creator, id;
+		bool saved;
+		uint8_t size;
+		uint8_t data[32];
+	} setting;
+	// Writes to where the system has something, for a machine whose memory isn't in one piece
+	bool (*put)(void* machine, uint32_t to, const void* data, uint32_t size);
+	void* machine;
 	const struct PalmFiles* files;
 	uint32_t ids[PALM_FILES_MOST];
 	int step, file, failed;

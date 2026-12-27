@@ -694,9 +694,10 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 	memcpy(t3->rom, rom, size);
 	t3->zodiac = size == ZODIAC_ROM_SIZE;
 	if (!t3->zodiac) {
-		t3PrepareRom(t3->rom);
+		t3PrepareRom(t3);
 	} else {
 		mx1NewMemory(t3);
+		t3PrepareRom(t3);
 	}
 	for (int i = 0; i < T3_DECODED; ++i) {
 		t3->decoded[i].address = NO_PAGE;
@@ -727,11 +728,12 @@ void t3Reset(struct T3* t3) {
 }
 
 void t3Button(struct T3* t3) {
-	uint32_t const rtc = t3->chip.rtc;
+	uint32_t const rtc = t3->chip.rtc, clock = t3->mx1.rtc;
 	uint8_t power[sizeof(t3->chip.wire.power)];
 	memcpy(power, t3->chip.wire.power, sizeof(power));
 	t3Reset(t3);
 	t3->chip.rtc = rtc;
+	t3->mx1.rtc = clock;
 	// The power chip isn't on the button
 	memcpy(t3->chip.wire.power, power, sizeof(power));
 	// (its pin for that was pulled, says the chip)

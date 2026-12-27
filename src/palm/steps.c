@@ -48,6 +48,9 @@ enum Step {
 };
 
 static bool copyIn(struct PalmLoader* l, uint32_t to, const struct PalmItem* item) {
+	if (l->put) {
+		return l->put(l->machine, to, item->data, item->size);
+	}
 	if (to >= l->ramBase) {
 		to -= l->ramBase;
 	}
@@ -61,7 +64,7 @@ static bool copyIn(struct PalmLoader* l, uint32_t to, const struct PalmItem* ite
 // The system's record of its user, in its preferences: a version, when it last met a desktop, and at the end the lengths
 // of the name and of what was said then, and both. The first system's is shorter; an ARM one's
 // has its numbers the other way round, and a gap after the version
-enum { INTRODUCTION = 0x73657470 /* setp, Palm OS 5's program for it */, DIGITISER = 0x7064616c /* pdal */ };
+enum { INTRODUCTION = 0x73657470 /* setp, Palm OS 5's program for it */ };
 enum { USER_TYPE = 0x70737973 /* psys */, USER_ID = 4 };
 static struct PalmItem userRecord(const struct PalmLoader* l) {
 	static const uint8_t old[30] = { [21] = 5, [23] = 1, [24] = 'P', 'a', 'l', 'm' };
@@ -123,13 +126,10 @@ void palmLoaderNext(struct PalmLoader* l) {
 			return;
 		case TOUCHED:
 			// And what the digitiser's chip read at those two points, which it has from the touches themselves: it kept
-			// what it reads of no touch, and goes by that after a later reset
-			for (int i = 0; i < 8; i++) {
-				w[NUMBERS + i * 2] = (uint8_t) l->touches[i];
-				w[NUMBERS + i * 2 + 1] = (uint8_t) (l->touches[i] >> 8);
-			}
+			// what it reads of no touch, and goes by that after a later reset. (On the Zodiac, the stick's reach.)
+			memcpy(w + NUMBERS, l->setting.data, sizeof(l->setting.data));
 			l->step = l->start ? USER : FIND;
-			CALL_(PrefSetAppPreferences, "lwwlwb", DIGITISER, 1, 1, l->at + NUMBERS, 16, 1);
+			CALL_(PrefSetAppPreferences, "lwwlwb", l->setting.creator, l->setting.id, 1, l->at + NUMBERS, l->setting.size, l->setting.saved);
 			return;
 		case USER:
 			// Whose Palm it is: the desktop's HotSync gives it that name before a first program is put in, so programs count on

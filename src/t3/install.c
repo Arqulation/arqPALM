@@ -16,13 +16,37 @@
 
 enum {
 	EVT_GET_EVENT = 0x11d, CALLS = 0x400,
-	EVT_ROUTINE = 0xe428a8,      // where in the ROM the routine for it is
 	ROM_AT = 0x20000000,
-	SYS_HANDLE_EVENT = 0x0a9, SYS_HANDLE_EVENT_ROUTINE = 0xe5435e, FILTER = 0x3ff00,
+	SYS_HANDLE_EVENT = 0x0a9,
 	D0 = 0x04, A0 = 0x24, A7 = 0x40, REGISTERS = 0x44,   // in the 68000's block
 	BELOW = 0x80,                // room left under its stack before the window
 	LONGEST = 1800,              // frames without another call
 };
+
+// Where things are in each machine's ROM, and what its introduction asks for
+static const struct Place {
+	uint32_t event, handle;      // the two calls' routines
+	uint32_t filter;             // a blank part
+	uint32_t copy, copied;       // the first of the ROM is run from memory: where in that, and how much
+	uint16_t pen[8];             // two of the targets of its own calibration, by the numbers it starts with
+	struct PalmSetting setting;
+} places[2] = {
+	{
+		.event = 0xe428a8, .handle = 0xe5435e, .filter = 0x3ff00,
+		.pen = { 9, 11, 146, 140, 14, 14, 146, 146 },
+		// Its touch chip's readings there, x and y, and those as the system has them before that
+#define HALF(v) (v) & 0xff, (v) >> 8
+		.setting = { 0x7064616c /* pdal */, 1, true, 16, { HALF(3516), HALF(3611), HALF(19), HALF(23), HALF(585), HALF(1657), HALF(293), HALF(281) } },
+	}, {
+		.event = 0x151810, .handle = 0x163296, .filter = 0x1f000, .copy = 0x30000, .copied = 0x1d0000,
+		.pen = { 222, 29, 34, 226, 10, 10, 230, 150 },
+		// The stick across and along, as its calibration has it when that is moved 400 either way from 512: the middle, and
+		// three numbers for its scale
+#define WHOLE(v) (uint8_t) ((uint32_t) (v) >> 24), (uint8_t) ((uint32_t) (v) >> 16), (uint8_t) ((uint32_t) (v) >> 8), (uint8_t) (v)
+		.setting = { 0x54707776 /* Tpwv */, 2, false, 32, { 0x01, 0xfc, WHOLE(-94), WHOLE(-253), WHOLE(355), 0, 0, 0x01, 0xfc, WHOLE(-95), WHOLE(-253), WHOLE(349) } },
+	},
+};
+static const struct Place* place(const struct T3* t3) { return &places[t3->zodiac]; }
 
 // Under a game the four program buttons are the game's, as on the older machines (palm/loader.c): the system's
 // SysHandleEvent isn't given those the game leaves. This stands in a blank part of the ROM, and the table leads to it.
@@ -52,7 +76,7 @@ static const uint32_t filter[] = {
 	0x15802004,   // strne r2, [r0, #4]
 	0x112fff1e,   // bxne lr
 	0xe51ff004,   // ldr pc, [pc, #-4]          (onward: the system's own)
-	ROM_AT + SYS_HANDLE_EVENT_ROUTINE + 1,
+	0,            // (its address)
 };
 
 struct T3Install {
@@ -71,16 +95,53 @@ static void setWord(uint8_t* p, uint32_t v) {
 	}
 }
 
-void t3PrepareRom(uint8_t* rom) {
-	for (unsigned i = 0; i < sizeof(filter) / sizeof(*filter); ++i) {
-		setWord(rom + FILTER + i * 4, filter[i]);
+void t3PrepareRom(struct T3* t3) {
+	unsigned const words = sizeof(filter) / sizeof(*filter);
+	for (unsigned i = 0; i < words; ++i) {
+		setWord(t3->rom + place(t3)->filter + i * 4, i < words - 1 ? filter[i] : ROM_AT + place(t3)->handle + 1);
 	}
 }
 
-// The table: found by what it has for this call, and by its others being in the ROM as well
+// Copies to or from where the system has something, by its own tables
+static bool move(struct T3* t3, uint32_t at, uint8_t* data, uint32_t size, bool write) {
+	while (size) {
+		uint32_t const here = size < 0x400 - (at & 0x3ff) ? size : 0x400 - (at & 0x3ff);
+		uint32_t physical, status = 0;
+		t3Translate(t3, at, false, true, &physical, &status);   // (what it may not write now is no matter)
+		uint8_t* const p = status && (status & 13) != 13 ? NULL : t3Memory(t3, physical, true);
+		if (!p || p < t3->ram || p >= t3->ram + T3_RAM_SIZE) {
+			return false;
+		}
+		if (write) {
+			memcpy(p, data, here);
+			t3->touched[(p - t3->ram) >> 12] = 0xff;
+		} else {
+			memcpy(data, p, here);
+		}
+		at += here;
+		data += here;
+		size -= here;
+	}
+	return true;
+}
+static bool put(void* machine, uint32_t to, const void* data, uint32_t size) { return move(machine, to, (uint8_t*) data, size, true); }
+
+// The start of the event routine: in the ROM, and in memory once it was copied there
+static void setRoutine(struct T3* t3, const uint8_t* was, const uint8_t* now) {
+	const struct Place* const at = place(t3);
+	memcpy(t3->rom + at->event, now, 4);
+	if (at->event < at->copied && !memcmp(t3->ram + at->copy + at->event, was, 4)) {
+		memcpy(t3->ram + at->copy + at->event, now, 4);
+		t3->touched[(at->copy + at->event) >> 12] = 0xff;
+	}
+	t3JitFlush(t3);
+}
+static const uint8_t noCode[4] = { T3_NO_CODE & 0xff, T3_NO_CODE >> 8, T3_NO_CODE & 0xff, T3_NO_CODE >> 8 };
+
+// The table's place in the memory: found by what it has for this call, and by its others being in the ROM as well
 static uint32_t findTable(const struct T3* t3) {
 	for (uint32_t at = EVT_GET_EVENT * 4; at < T3_RAM_SIZE - CALLS * 4; at += 4) {
-		if (word(t3->ram + at) == ROM_AT + EVT_ROUTINE + 1) {
+		if (word(t3->ram + at) == ROM_AT + place(t3)->event + 1) {
 			uint32_t const table = at - EVT_GET_EVENT * 4;
 			int others = 0;
 			for (int i = 0; i < CALLS; ++i) {
@@ -95,8 +156,7 @@ static uint32_t findTable(const struct T3* t3) {
 }
 
 static void hookOff(struct T3* t3) {
-	memcpy(t3->rom + EVT_ROUTINE, t3->install->was, 4);
-	t3JitFlush(t3);
+	setRoutine(t3, noCode, t3->install->was);
 	t3->hook = NULL;
 	t3ForgetPlaces(t3);
 }
@@ -109,24 +169,26 @@ static void hooked(struct T3* t3, bool first) {
 		in->cpu = t3->cpu;
 		in->block = t3->cpu.r[0];
 		in->table = findTable(t3);
-		if (!in->table || in->block > T3_RAM_SIZE - REGISTERS) {
+		if (!in->table || !move(t3, in->block, in->registers, REGISTERS, false)) {
 			in->failed = true;
 			hookOff(t3);
 			return;
 		}
-		memcpy(in->registers, t3->ram + in->block, REGISTERS);
 		// The window, under what is on the 68000's stack
 		in->stack = word(in->registers + A7);
-		if (in->stack < PALM_WINDOW_SIZE * 2 || in->stack > T3_RAM_SIZE) {
+		if (in->stack < PALM_WINDOW_SIZE * 2 || !move(t3, in->stack - PALM_WINDOW_SIZE * 2, w, PALM_WINDOW_SIZE, false)) {
 			in->failed = true;
 			hookOff(t3);
 			return;
 		}
+		memset(w, 0, PALM_WINDOW_SIZE);
 		l->at = (in->stack - BELOW - PALM_WINDOW_SIZE) & ~3u;
 	} else {
 		// A call's answers, as a 68000 would write them
-		memcpy(w, t3->ram + l->at, PALM_WINDOW_SIZE);
-		uint32_t const d0 = word(t3->ram + in->block + D0), a0 = word(t3->ram + in->block + A0);
+		uint8_t now[REGISTERS];
+		move(t3, l->at, w, PALM_WINDOW_SIZE, false);
+		move(t3, in->block, now, REGISTERS, false);
+		uint32_t const d0 = word(now + D0), a0 = word(now + A0);
 		for (int i = 0; i < 4; ++i) {
 			w[PALM_RESULT + i] = (uint8_t) (d0 >> (24 - i * 8));
 			w[PALM_POINTER + i] = (uint8_t) (a0 >> (24 - i * 8));
@@ -138,23 +200,25 @@ static void hooked(struct T3* t3, bool first) {
 	}
 	++l->calls;
 	palmLoaderNext(l);
-	memcpy(t3->ram + in->block, in->registers, REGISTERS);
+	move(t3, in->block, in->registers, REGISTERS, true);
 	t3->cpu = in->cpu;
 	unsigned const count = palmHalf(w + PALM_COUNT);
 	if (count == 0xffff) {
 		if (l->start && (l->files->program >= 0 || l->files->card)) {
-			setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + FILTER);
+			setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + place(t3)->filter);
 		}
 		hookOff(t3);
 		return;
 	}
-	memcpy(t3->ram + l->at, w, PALM_WINDOW_SIZE);
+	move(t3, l->at, w, PALM_WINDOW_SIZE, true);
 	uint32_t stack = l->at;
 	for (unsigned i = 0; i < count; ++i) {
 		stack -= 2;
-		memcpy(t3->ram + stack, w + PALM_ARGUMENTS + i * 2, 2);
+		move(t3, stack, w + PALM_ARGUMENTS + i * 2, 2, true);
 	}
-	setWord(t3->ram + in->block + A7, stack);
+	uint8_t top[4];
+	setWord(top, stack);
+	move(t3, in->block + A7, top, 4, true);
 	unsigned const number = palmHalf(w + PALM_CALL) & 0xfff;
 	uint32_t const routine = word(t3->ram + in->table + number * 4);
 	t3->cpu.r[1] = number;
@@ -166,24 +230,20 @@ static void hooked(struct T3* t3, bool first) {
 
 // One start of the system with the hook in its way
 static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, bool start) {
-	// Its pen read at two of the targets of its own calibration, by the numbers it starts with
-	static const uint16_t pen[8] = { 9, 11, 146, 140, 14, 14, 146, 146 };
-	static const uint16_t touches[8] = { 3516, 3611, 19, 23, 585, 1657, 293, 281 };
 	struct T3Install in;
 	memset(&in, 0, sizeof(in));
 	in.l.files = files;
 	in.l.start = start;
 	in.l.time = time;
-	in.l.pen = pen;
-	in.l.touches = touches;
+	in.l.pen = place(t3)->pen;
+	in.l.setting = place(t3)->setting;
 	in.l.arm = true;
-	in.l.ram = t3->ram;
-	in.l.ramSize = T3_RAM_SIZE;
-	memcpy(in.was, t3->rom + EVT_ROUTINE, 4);
-	setWord(t3->rom + EVT_ROUTINE, T3_NO_CODE | T3_NO_CODE << 16);
-	t3JitFlush(t3);
+	in.l.put = put;
+	in.l.machine = t3;
+	memcpy(in.was, t3->rom + place(t3)->event, 4);
+	setRoutine(t3, in.was, noCode);
 	t3->install = &in;
-	t3->hookAt = ROM_AT + EVT_ROUTINE;
+	t3->hookAt = ROM_AT + place(t3)->event;
 	t3->hook = hooked;
 	unsigned done = 0;
 	for (int frame = 0; frame < LONGEST && t3->hook && !palmLoaderOver(&in.l); ++frame) {
