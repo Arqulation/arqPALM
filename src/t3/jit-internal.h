@@ -154,7 +154,7 @@ struct T3Jit {
 	uint32_t mapsAt;
 };
 
-// With PALM_PERFMAP set, names generated code for perf in /tmp/perf-<pid>.map
+// With PALM_PERFMAP set, names generated code for perf in /tmp/perf-<pid>.map, or in the file it names (one with a dot)
 void jitNameCode(const void* start, const void* end, const char* name);
 // Notes a site at the code address at
 void jitAddSite(struct T3Jit*, const uint8_t* at, uint32_t pc, unsigned before);

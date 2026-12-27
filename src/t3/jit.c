@@ -45,9 +45,14 @@ bool t3JitCreate(struct T3* t3) {
 		c->entries = calloc(1u << JIT_TABLE_BITS, sizeof(*c->entries));
 		all = all && c->blocks && c->links && c->entries;
 	}
-	if (getenv("PALM_PERFMAP") && !perfMap) {
-		char name[64];
-		snprintf(name, sizeof(name), "/tmp/perf-%d.map", (int) getpid());
+	const char* const wanted = getenv("PALM_PERFMAP");
+	if (wanted && !perfMap) {
+		char name[256];
+		if (strchr(wanted, '.')) {   // a file of its own
+			snprintf(name, sizeof(name), "%s", wanted);
+		} else {
+			snprintf(name, sizeof(name), "/tmp/perf-%d.map", (int) getpid());
+		}
 		perfMap = fopen(name, "w");
 	}
 	void* const code = all ? mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
