@@ -331,6 +331,91 @@ static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
 	}
 }
 
+// The first card slot's controller. It gives a command to the card and takes its answer, as halves of 16 bits with the lowest
+// first and the checksum left out, and passes blocks through a port of 32 bits: each is waited for by a bit in the second
+// status, and a run of blocks is stopped by the controller itself. Commands and data take no time. How many bytes and blocks are
+// still to come is kept where it has no registers
+enum { SLOT_COMMAND = 0x00, SLOT_LOW = 0x08, SLOT_HIGH = 0x0c, SLOT_BLOCKS = 0x14, SLOT_ANSWER = 0x18, SLOT_DONE = 0x38, SLOT_STATE = 0x3c, SLOT_DATA = 0x60,
+	SLOT_REGISTERS = 0x100, SLOT_BYTES_LEFT = 0x100, SLOT_BLOCKS_LEFT = 0x104, SLOT_KEPT_END = 0x108 };
+enum { SLOT_WITH_DATA = 1 << 11, SLOT_READS = 1 << 12, SLOT_RUN = 1 << 13 };
+enum { COMMAND_DONE = 1, RUN_DONE = 4 };   // of SLOT_DONE, taken back by writing them as 0
+enum { SLOT_QUIET = 1 << 7, BLOCK_CAME = 1 << 8, BLOCK_WANTED = 1 << 9, SLOT_SILENCE = 1 << 15 };   // of SLOT_STATE
+enum { SLOT_PINS = 0x910, SLOT_LOCKED = 1, SLOT_CARD_IN = 4 };   // (a register of the chip's)
+
+static uint32_t* slotRegister(struct W4200* g, uint32_t at) { return &g->card[at >> 2]; }
+
+static void slotCommand(struct T3* t3, uint32_t value) {
+	struct W4200* const g = &t3->w4200;
+	const uint8_t* const answer = t3->slot.answer;
+	bool const answered = t3->cardFirst && t3CardCommand(t3, value & 63, *slotRegister(g, SLOT_HIGH) << 16 | (*slotRegister(g, SLOT_LOW) & 0xffff));
+	int const last = answered ? t3->slot.answerSize - 2 : 0;   // what is before the checksum
+	for (int i = 0; i < 8; ++i) {
+		int const at = last - 2 * i;
+		*slotRegister(g, SLOT_ANSWER + 4 * (uint32_t) i) = (at > 0 ? answer[at] : 0u) | (at > 1 ? (uint32_t) answer[at - 1] << 8 : 0u);
+	}
+	*slotRegister(g, SLOT_DONE) |= COMMAND_DONE;
+	*slotRegister(g, SLOT_STATE) |= SLOT_QUIET | (answered ? 0 : SLOT_SILENCE);
+	*slotRegister(g, SLOT_BYTES_LEFT) = *slotRegister(g, SLOT_BLOCKS_LEFT) = 0;
+	if (answered && (value & SLOT_WITH_DATA) && (value & SLOT_READS ? t3->slot.left : t3CardWaits(t3))) {
+		uint32_t const blocks = value & SLOT_RUN ? *slotRegister(g, SLOT_BLOCKS) & 0xffff : 1;
+		*slotRegister(g, SLOT_BLOCKS_LEFT) = blocks;
+		*slotRegister(g, SLOT_BYTES_LEFT) = blocks ? 512 : 0;
+		*slotRegister(g, SLOT_STATE) |= !blocks ? 0 : value & SLOT_READS ? BLOCK_CAME : BLOCK_WANTED;
+	}
+}
+
+// Four bytes were passed
+static void slotPassed(struct T3* t3) {
+	struct W4200* const g = &t3->w4200;
+	uint32_t const how = *slotRegister(g, SLOT_COMMAND);
+	if ((*slotRegister(g, SLOT_BYTES_LEFT) -= 4) > 0) {
+		return;
+	}
+	if (--*slotRegister(g, SLOT_BLOCKS_LEFT) > 0) {
+		*slotRegister(g, SLOT_BYTES_LEFT) = 512;
+		*slotRegister(g, SLOT_STATE) |= how & SLOT_READS ? BLOCK_CAME : BLOCK_WANTED;
+		return;
+	}
+	if (how & SLOT_RUN) {
+		t3CardCommand(t3, 12, 0);
+	}
+	*slotRegister(g, SLOT_DONE) |= RUN_DONE;
+}
+
+static uint32_t slotRead(struct T3* t3, uint32_t at) {
+	struct W4200* const g = &t3->w4200;
+	uint32_t value = 0;
+	if (at == SLOT_DATA) {
+		if (*slotRegister(g, SLOT_BYTES_LEFT) && (*slotRegister(g, SLOT_COMMAND) & SLOT_READS)) {
+			for (int i = 0; i < 4; ++i) {
+				value |= (uint32_t) t3CardByte(t3) << i * 8;
+			}
+			slotPassed(t3);
+		}
+		return value;
+	}
+	return at >= SLOT_REGISTERS && at < SLOT_KEPT_END ? 0 : *slotRegister(g, at);
+}
+
+static void slotWrite(struct T3* t3, uint32_t at, uint32_t value) {
+	struct W4200* const g = &t3->w4200;
+	if (at == SLOT_DATA) {
+		if (*slotRegister(g, SLOT_BYTES_LEFT) && !(*slotRegister(g, SLOT_COMMAND) & SLOT_READS)) {
+			for (int i = 0; i < 4; ++i) {
+				t3CardPut(t3, (uint8_t) (value >> i * 8));
+			}
+			slotPassed(t3);
+		}
+	} else if (at == SLOT_DONE || at == SLOT_STATE) {
+		*slotRegister(g, at) &= value;
+	} else if ((at < SLOT_ANSWER || at >= SLOT_DONE) && (at < SLOT_REGISTERS || at >= SLOT_KEPT_END)) {
+		*slotRegister(g, at) = value;
+		if (at == SLOT_COMMAND) {
+			slotCommand(t3, value);
+		}
+	}
+}
+
 // The picture is read from its first line to its last, of a count of lines that is a little more
 static bool inBlank(struct W4200* g) {
 	uint32_t const lines = (*reg(g, SCREEN_SIZE) >> 16 & 0x3ff) + 1;
@@ -371,6 +456,8 @@ static uint32_t readRegister(struct T3* t3, uint32_t number) {
 		return t3->w4200.sampleCount && !t3->w4200.converting ? t3->w4200.samples[--t3->w4200.sampleCount] : 0;
 	case MEMORY_STATUS:
 		return value | 1;
+	case SLOT_PINS:
+		return (value & ~(uint32_t) (SLOT_CARD_IN | SLOT_LOCKED)) | (t3->cardFirst && t3->card.blocks ? SLOT_CARD_IN : 0);
 	case SCREEN_LOCK:   // nothing waits for the picture's end
 		return value & ~2u;
 	case SCREEN_STATUS:
@@ -386,7 +473,7 @@ uint32_t w4200Read(struct T3* t3, uint32_t at) {
 	struct W4200* const g = &t3->w4200;
 	return at < sizeof(g->settings) ? g->settings[at >> 2]
 		: at - REGISTERS < REGISTERS_SIZE ? readRegister(t3, at - REGISTERS)
-		: at - CARD < sizeof(g->card) ? g->card[(at - CARD) >> 2] : 0;
+		: at - CARD < sizeof(g->card) ? slotRead(t3, at - CARD) : 0;
 }
 
 void w4200Write(struct T3* t3, uint32_t at, uint32_t value, uint32_t mask) {
@@ -396,8 +483,7 @@ void w4200Write(struct T3* t3, uint32_t at, uint32_t value, uint32_t mask) {
 	} else if (at - REGISTERS < REGISTERS_SIZE) {
 		setRegister(t3, at - REGISTERS, (*reg(g, at - REGISTERS) & ~mask) | (value & mask));
 	} else if (at - CARD < sizeof(g->card)) {
-		uint32_t* const p = &g->card[(at - CARD) >> 2];
-		*p = (*p & ~mask) | (value & mask);
+		slotWrite(t3, at - CARD, (g->card[(at - CARD) >> 2] & ~mask) | (value & mask));
 	}
 }
 

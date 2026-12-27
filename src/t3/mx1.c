@@ -249,6 +249,8 @@ enum { WITH_ANSWER = 7, LONG_ANSWER = 2, WITH_DATA = 8, WRITES = 16 };
 enum { DATA_ASKS = 1, WRITTEN_ASKS = 2, ANSWER_ASKS = 4, BUFFER_ASKS = 8 };
 enum { CARD_REQUEST = 13, CARD_PORT = 1, CARD_PIN = 20, CARD_LOCK_PIN = 18 };
 
+static bool cardHere(const struct T3* t3) { return t3->card.blocks && !t3->cardFirst; }
+
 static uint32_t* cardUnit(struct T3* t3) { return t3->mx1.plain[CARD_UNIT >> 12 & 63]; }
 
 static void cardLine(struct T3* t3) {
@@ -309,7 +311,7 @@ static void cardMoves(struct T3* t3) {
 
 static void cardCommand(struct T3* t3) {
 	uint32_t* const u = cardUnit(t3);
-	bool const answered = t3CardCommand(t3, u[CARD_NUMBER] & 63, u[CARD_HIGH] << 16 | (u[CARD_LOW] & 0xffff));
+	bool const answered = !t3->cardFirst && t3CardCommand(t3, u[CARD_NUMBER] & 63, u[CARD_HIGH] << 16 | (u[CARD_LOW] & 0xffff));
 	u[CARD_WAITING] = 0;
 	u[CARD_STATUS] |= ANSWER_CAME | (answered || !(u[CARD_CONTROL] & WITH_ANSWER) ? 0 : NO_ANSWER);
 	u[CARD_CAME] |= ANSWER_ASKS;
@@ -339,7 +341,7 @@ static uint32_t readCard(struct T3* t3, uint32_t at) {
 	case CARD_CLOCK:
 		return 0;
 	case CARD_STATUS:
-		return u[CARD_STATUS] | (t3->card.blocks ? CARD_IS_IN : 0) | (u[CARD_LEFT] && !cardWrites(t3) ? BUFFER_FULL : BUFFER_EMPTY);
+		return u[CARD_STATUS] | (cardHere(t3) ? CARD_IS_IN : 0) | (u[CARD_LEFT] && !cardWrites(t3) ? BUFFER_FULL : BUFFER_EMPTY);
 	case CARD_ANSWER:
 		for (int i = 0; i < 2; ++i) {
 			value = value << 8 | (t3->slot.answerAt < t3->slot.answerSize ? t3->slot.answer[t3->slot.answerAt++] : 0);
@@ -478,9 +480,9 @@ void mx1Run(struct T3* t3, uint32_t ticks) {
 	timerRun(t3, 0, ticks);
 	timerRun(t3, 1, ticks);
 	w4200Run(t3, ticks);
-	if (!(m->port[CARD_PORT].in >> CARD_PIN & 1) != !!t3->card.blocks) {   // low with a card in
-		mx1Pin(t3, CARD_PORT, CARD_PIN, !t3->card.blocks);
-		mx1Pin(t3, CARD_PORT, CARD_LOCK_PIN, !t3->card.blocks);   // (high when its switch forbids writing)
+	if (!(m->port[CARD_PORT].in >> CARD_PIN & 1) != cardHere(t3)) {   // low with a card in
+		mx1Pin(t3, CARD_PORT, CARD_PIN, !cardHere(t3));
+		mx1Pin(t3, CARD_PORT, CARD_LOCK_PIN, !cardHere(t3));   // (high when its switch forbids writing)
 	}
 	soundRun(t3, ticks);
 	m->samplePart += ticks;

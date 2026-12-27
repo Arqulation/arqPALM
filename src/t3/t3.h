@@ -153,7 +153,7 @@ struct W4200 {
 	uint16_t stickX, stickY;
 	uint8_t sampleCount;
 	uint16_t converting;   // ticks until they are there
-	uint32_t card[128];   // its memory card part, which has no card yet
+	uint32_t card[128];   // the first card slot's controller
 	uint32_t beam;   // how far into its picture
 };
 
@@ -232,6 +232,7 @@ struct T3 {
 	struct T3Install* install;
 	// What the card in its slot holds; t3Destroy closes it
 	struct PalmDisk card;
+	bool cardFirst;   // it is in the Zodiac's first slot, not the second
 	uint32_t cardCommands;   // how many it was given
 	void (*log)(struct T3*, const char* what, uint32_t address, uint32_t value);
 	uint16_t picture[T3_WIDTH * T3_HEIGHT];
