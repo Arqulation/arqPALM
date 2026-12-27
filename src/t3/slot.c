@@ -16,10 +16,10 @@
 enum { COMMAND = 0, CONTROL = 2, DATA = 4, EVENTS = 6, PINS = 8, PIN_EVENTS = 10, INDEX = 12, INDEXED = 14 };
 // Those behind the index
 enum { SETUP = 0, MODE = 1, FIFO = 8, IDENTITY = 10, REGISTERS = 16 };
-enum { CLOCK_ON = 0x10, RESETS = 0x60, HAS_ANSWER = 0x1000 };
-enum { TIMEOUT = 0x01, DATA_DONE = 0x40, ANSWERED = 0x80 };   // (in the high half, and what lets them interrupt in the low one)
+enum { CLOCK_ON = 0x10, RESETS = 0x60, HAS_ANSWER = 0x1000, WANTS_DATA = 0x4000 };
+enum { TIMEOUT = 0x01, BLOCK_TAKEN = 0x08, DATA_DONE = 0x40, ANSWERED = 0x80 };   // (in the high half, and what lets them interrupt in the low one)
 enum { CARD_IN = 0x0100, UNLOCKED = 0x0200 /* its switch lets it be written */, START_CLOCKS = 0x10 };
-enum { FIFO_DATA = 0x8000, FIFO_DEPTH = 64 };
+enum { FIFO_DATA = 0x8000 /* (or, for a block to the card, room for it) */, FIFO_DEPTH = 64 };
 
 // The card's own states, as its status has them
 enum { IDLE, READY, IDENTIFIED, STANDBY, TRANSFER, SENDING, TAKING };
@@ -342,7 +342,7 @@ void t3CardPut(struct T3* t3, uint8_t byte) {
 		s->errors |= w->address / CARD_BLOCK >= t3->card.blocks ? BEYOND : FAILED;
 	}
 	w->address += CARD_BLOCK;
-	s->events |= DATA_DONE;
+	s->events |= BLOCK_TAKEN;
 	if (w->taking == DISK_ONE) {
 		palmDiskStop(&t3->card);
 		s->cardState = TRANSFER;
@@ -364,7 +364,7 @@ uint16_t t3SlotRead(struct T3* t3, uint32_t at) {
 		}
 		return value;
 	case CONTROL:
-		return s->control | (s->answerAt < s->answerSize ? HAS_ANSWER : 0);
+		return s->control | (s->answerAt < s->answerSize ? HAS_ANSWER : 0) | (t3CardWaits(t3) ? WANTS_DATA : 0);
 	case DATA:
 		value = (uint16_t) (t3CardByte(t3) << 8);
 		value |= t3CardByte(t3);
@@ -381,6 +381,9 @@ uint16_t t3SlotRead(struct T3* t3, uint32_t at) {
 	case INDEXED:
 		switch (s->index >> 1) {
 		case FIFO: {
+			if (t3CardWaits(t3)) {
+				return FIFO_DATA | FIFO_DEPTH << 8;   // (it goes to the card at once, so all of it is free)
+			}
 			unsigned const count = (s->left + 1u) / 2;
 			return count ? (uint16_t) (FIFO_DATA | (count > FIFO_DEPTH ? FIFO_DEPTH : count) << 8) : 0;
 		}
