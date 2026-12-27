@@ -721,26 +721,26 @@ static int memBase(struct Compiler* c, const struct Inst* in) {
 	return hostReg[in->rn];
 }
 
-// w0 = a load or store's address, w2 = its base moved by the offset.
-static void memAddress(struct Compiler* c, const struct Inst* in) {
+// w0 = a load or store's address, and to = its base moved by the offset (w2 when that is wanted, else w0 as well)
+static void memAddress(struct Compiler* c, const struct Inst* in, int to) {
 	struct Emitter* e = &c->e;
 	int const n = memBase(c, in);
 	const struct Operand* op = &in->op2;
 	if (op->isImm) {
-		aAddImm(e, 2, n, in->up ? (int32_t) op->imm : -(int32_t) op->imm, 16);
+		aAddImm(e, to, n, in->up ? (int32_t) op->imm : -(int32_t) op->imm, 16);
 	} else {
 		int const m = hostReg[op->rm];
 		uint32_t const dp = in->up ? A_ADD : A_SUB;
 		unsigned const a = op->amount;
 		switch (op->type) {
 		case SHIFT_LSL:
-			aDp(e, dp, 2, n, m, S_LSL, a);
+			aDp(e, dp, to, n, m, S_LSL, a);
 			break;
 		case SHIFT_LSR:
-			aDp(e, dp, 2, n, a ? m : ZR, S_LSR, a);
+			aDp(e, dp, to, n, a ? m : ZR, S_LSR, a);
 			break;
 		case SHIFT_ASR:
-			aDp(e, dp, 2, n, m, S_ASR, a ? a : 31);
+			aDp(e, dp, to, n, m, S_ASR, a ? a : 31);
 			break;
 		default:
 			if (a) {
@@ -750,18 +750,20 @@ static void memAddress(struct Compiler* c, const struct Inst* in) {
 				aLsrImm(e, 16, m, 1);
 				aBfi(e, 16, 17, 31, 1);
 			}
-			aDp(e, dp, 2, n, 16, S_LSL, 0);
+			aDp(e, dp, to, n, 16, S_LSL, 0);
 			break;
 		}
 	}
-	aMov(e, 0, in->pre ? 2 : n);
+	if (!in->pre || to) {
+		aMov(e, 0, in->pre ? to : n);
+	}
 }
 
 // LDRD and STRD: two words from the address with its low bits clear (kept in w3), registers changed after both
 static void emitMemDouble(struct Compiler* c, const struct Inst* in) {
 	struct Emitter* const e = &c->e;
 	uint8_t* const skip = condSkip(c, in->cond);
-	memAddress(c, in);
+	memAddress(c, in, 2);
 	aLogicImm(e, A_AND_IMM, 3, 0, ~3u);
 	aMov(e, 0, 3);
 	if (in->load) {
@@ -808,7 +810,7 @@ static void emitMem(struct Compiler* c, const struct Inst* in) {
 	}
 	bool const jumps = in->load && in->rd == 15;
 	uint8_t* const skip = condSkip(c, in->cond);
-	memAddress(c, in);
+	memAddress(c, in, in->pre && !in->writeback ? 0 : 2);
 	if (!in->load) {
 		if (in->rd == 15) {
 			aMovImm(e, 1, pcRead(in) + 4);
