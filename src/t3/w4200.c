@@ -31,7 +31,10 @@ enum {
 	CONVERTER_INPUT = 0xd08, CONVERTER_START = 0xd0c, CONVERTER_COUNT = 0xd10, CONVERTER_SAMPLES = 0xd14,
 	// A picture made larger or smaller: how far to go on in the source for each dot, in 256ths, down and across; where from, in
 	// quarters of a dot; where to; and its size, which starts it. It comes from COVER_AT, as the other picture of a cover does
-	SCALE_STEP = 0x1048, SCALE_FROM = 0x1190, SCALE_TO = 0x1194, SCALE_SIZE = 0x1198, SCALE_HOW = 0x1220, SCALE_SHARP = 1, SCALE_OPERATION = 0x12c8,
+	SCALE_STEP = 0x1048, SCALE_FROM = 0x1190, SCALE_TO = 0x1194, SCALE_SIZE = 0x1198, SCALE_HOW = 0x1220, SCALE_SHARP = 1, SCALE_OPERATION = 0x12c8, SCALES = 1 << 24,
+	// Without that bit it is a copy from SOURCE_AT, in whole dots, that goes any way: whether it goes right and down in the target,
+	// then in the source, and whether each goes along its lines first
+	WAYS = 0x11c8, TO_RIGHT = 1, TO_DOWN = 2, FROM_RIGHT = 4, FROM_DOWN = 8, TO_LINES = 16, FROM_LINES = 32,
 	TARGET_AT = 0x1004, TARGET_PITCH = 0x1008, BRUSH_COLOUR = 0x107c, CLIP_FIRST = 0x11bc, CLIP_END = 0x11c0,
 	INTERRUPTS_WANTED = 0x200, INTERRUPTS = 0x204, BLANK_BEGINS = 1,
 	SCREEN_CONTROL = 0x414, SCREEN_SIZE = 0x420, SCREEN_TOP = 0x428, SCREEN_STATUS = 0x54c, IN_BLANK = 0x400, SCREEN_AT = 0x418, SCREEN_PITCH = 0x41c, SCREEN_LOCK = 0x4d8,
@@ -267,7 +270,7 @@ static void picture(struct T3* t3, const uint32_t* words, uint32_t count) {
 			uint32_t const from = *reg(g, COVER_FROM), pitch = *reg(g, COVER_PITCH) & 0x3fff;
 			for (int i = 0; i < width; ++i) {
 				unsigned const cover = data[(first + (uint32_t) i) / 2] >> ((first + (uint32_t) i) & 1) * 4 & 15;
-				const uint8_t* const over = w4200Memory(t3, (*reg(g, COVER_AT) & 0xfffffe) + (((from >> 16) + (uint32_t) row) * pitch + (from & 0xffff) + (uint32_t) i) * 2);
+				const uint8_t* const over = w4200Memory(t3, (*reg(g, COVER_AT) & 0xfffffe) + (((from & 0xffff) + (uint32_t) row) * pitch + (from >> 16) + (uint32_t) i) * 2);
 				const uint8_t* const under = w4200Memory(t3, (*reg(g, TARGET_AT) & 0xfffffe) + ((uint32_t) (y + row) * (*reg(g, TARGET_PITCH) & 0x3fff) + (uint32_t) (x + i)) * 2);
 				line[i] = over && under ? blend((uint16_t) (over[0] | over[1] << 8), (uint16_t) (under[0] | under[1] << 8), cover) : 0;
 			}
@@ -371,6 +374,30 @@ static void runRing(struct T3* t3) {
 }
 
 static void interruptPin(struct T3*);
+// A copy that may mirror a picture or give it a quarter turn. (One onto itself is taken to read each line before it writes it)
+static void turned(struct T3* t3) {
+	struct W4200* const g = &t3->w4200;
+	uint32_t const from = *reg(g, SCALE_FROM), to = *reg(g, SCALE_TO), size = *reg(g, SCALE_SIZE), ways = *reg(g, WAYS);
+	uint32_t const at = *reg(g, SOURCE_AT) & 0xfffffe, pitch = *reg(g, SOURCE_PITCH) & 0x3fff;
+	int const width = (int) (size >> 16 & 0xfff), height = (int) (size & 0xfff), toX = (int16_t) (to >> 16), toY = (int16_t) to;
+	int const fromX = (int) (from >> 16 & 0x3fff), fromY = (int) (from & 0x3fff), right = ways & FROM_RIGHT ? 1 : -1, down = ways & FROM_DOWN ? 1 : -1;
+	bool const turns = !(ways & TO_LINES) != !(ways & FROM_LINES);
+	static uint16_t source[0x1000], line[0x1000];
+	for (int row = 0; row < height; ++row) {
+		if (!turns) {
+			readLine(t3, at + (uint32_t) ((fromY + row * down) * (int) pitch + fromX - (right < 0 ? width - 1 : 0)) * 2, width, source);
+		}
+		for (int i = 0; i < width; ++i) {
+			uint16_t dot = source[right < 0 ? width - 1 - i : i];
+			if (turns) {
+				readLine(t3, at + (uint32_t) ((fromY + i * down) * (int) pitch + fromX + row * right) * 2, 1, &dot);
+			}
+			line[ways & TO_RIGHT ? i : width - 1 - i] = dot;
+		}
+		drawLineBy(t3, *reg(g, SCALE_OPERATION) >> 16 & 0xff, ways & TO_RIGHT ? toX : toX - (width - 1), ways & TO_DOWN ? toY + row : toY - row, width, line, NULL);
+	}
+}
+
 static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
 	if (number == CONVERTER_START && (value & ~*reg(&t3->w4200, number) & 0x400)) {
 		convert(&t3->w4200);
@@ -385,7 +412,11 @@ static void setRegister(struct T3* t3, uint32_t number, uint32_t value) {
 	} else if (number == INTERRUPTS || number == INTERRUPTS_WANTED) {
 		interruptPin(t3);
 	} else if (number == SCALE_SIZE) {
-		scale(t3);
+		if (*reg(g, SCALE_OPERATION) & SCALES) {
+			scale(t3);
+		} else {
+			turned(t3);
+		}
 	}
 }
 
