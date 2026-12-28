@@ -74,4 +74,4 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
       operators are taken to be an OPL3's; its loudness, its rates at the edges and its mixing are not known
 - [ ] The music chip's recorded sounds, which end as soon as they are given to it
 - [x] Copies that mirror a picture or give it a quarter turn (the turn follows from the direction bits; no picture of it was checked)
-- [ ] The rest of its graphics chip: its 3D side, and whatever its own games use later on than their first 25 seconds
+- [ ] The rest of its graphics chip: its 3D side, which none of its games has asked for so far (18 were run into their menus or play, some for minutes)
