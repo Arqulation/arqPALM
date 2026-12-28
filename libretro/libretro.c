@@ -4,6 +4,7 @@
 #include "libretro.h"
 #include "files.h"
 #include "options.h"
+#include "stickdpad.h"
 #include "palm/keep.h"
 #include "palm/palm.h"
 #include "t3/t3.h"
@@ -60,9 +61,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"A Palm has no buttons for left and right: games use two of the four round its Up and Down. Most take the first two. "
 		"The Tungsten T3 has them, and the Zodiac a stick, and always use those.",
 		NULL, "input", { { "first", "Date Book, Address Book" }, { "outer", "Date Book, Memo Pad" }, { "disabled", "Off" }, { NULL, NULL } }, "first" },
+	{ "arq_palm_left_stick_dpad", "Left Stick as D-Pad", NULL,
+		"The left stick presses the D-pad too, and the right stick moves the stylus. Off: the left stick moves the stylus as well, "
+		"for a device with only one. The Zodiac's own stick is always the left one.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_palm_stick_speed", "Stylus Speed", NULL,
-		"How fast the left stick moves the stylus. R puts it down on the screen. On the Zodiac, whose own stick the left one is, "
-		"the right stick moves it, and R2 puts it down.",
+		"How fast a stick moves the stylus. R puts it down on the screen, or R2 on the Zodiac.",
 		NULL, "input", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
 	{ "arq_palm_unsigned", "Run Unsigned Zodiac Programs", NULL,
 		"The Zodiac refuses a program that uses its own features and lacks Tapwave's signature. On starts those too, which a real "
@@ -82,6 +86,7 @@ static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
 static bool strip = true;
 static int stylusSpeed = 100;
+static bool stickDpad = true;
 static uint8_t leftButton, rightButton;
 
 static int pictureWidth(void) { return t3 ? t3->zodiac ? T3_HEIGHT : T3_WIDTH : PALM_WIDTH; }
@@ -95,6 +100,7 @@ static void readOptions(void) {
 	rightButton = off ? 0 : outer ? PALM_APP4 : PALM_APP2;
 	const char* const speed = optionValue(environ_cb, "arq_palm_stick_speed");
 	stylusSpeed = speed && atoi(speed) > 0 ? atoi(speed) : 100;
+	stickDpad = !optionIs(environ_cb, "arq_palm_left_stick_dpad", "disabled");
 }
 
 // --- Input
@@ -149,7 +155,8 @@ static struct Stylus {
 static int16_t t3Heard[4];   // the last of what it played, in the states as well
 enum { SHOWN_FRAMES = 180 };
 
-static unsigned stylusStick(void) { return onZodiac() ? RETRO_DEVICE_INDEX_ANALOG_RIGHT : RETRO_DEVICE_INDEX_ANALOG_LEFT; }
+// Whether the left stick moves the stylus too, beside the right one
+static bool leftStylus(void) { return !onZodiac() && !stickDpad; }
 static unsigned stylusDown(void) { return onZodiac() ? RETRO_DEVICE_ID_JOYPAD_R2 : RETRO_DEVICE_ID_JOYPAD_R; }
 
 static void giveDescriptors(void) {
@@ -174,21 +181,26 @@ static void giveDescriptors(void) {
 		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" };
 	}
 	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, stylusDown(), "Stylus Down" };
-	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, stylusStick(), RETRO_DEVICE_ID_ANALOG_X, "Stylus X" };
-	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, stylusStick(), RETRO_DEVICE_ID_ANALOG_Y, "Stylus Y" };
-	if (onZodiac()) {
-		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stick X" };
-		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Stick Y" };
-	}
+	// (The left stick by what it does: the Zodiac's own stick, the stylus or the pad)
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Stylus X" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Stylus Y" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X,
+		onZodiac() ? "Stick X" : leftStylus() ? "Stylus X" : "Left / Right" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y,
+		onZodiac() ? "Stick Y" : leftStylus() ? "Stylus Y" : "Up / Down" };
 	d[n] = (struct retro_input_descriptor) { 0 };
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
 }
 
-// The stick's move for a frame, up to 3 dots: finer near the middle
-static int stickMove(unsigned axis) {
-	int const v = input_state_cb(0, RETRO_DEVICE_ANALOG, stylusStick(), axis) / 328;   // to 100
+// A stick's move for a frame, up to 3 dots: finer near the middle
+static int moveOf(unsigned stick, unsigned axis) {
+	int const v = input_state_cb(0, RETRO_DEVICE_ANALOG, stick, axis) / 328;   // to 100
 	int const past = v > 15 ? v - 15 : v < -15 ? v + 15 : 0;
 	return past * abs(past) * 768 / (85 * 85) * stylusSpeed / 100 * (t3 ? 2 : 1);
+}
+
+static int stickMove(unsigned axis) {
+	return moveOf(RETRO_DEVICE_INDEX_ANALOG_RIGHT, axis) + (leftStylus() ? moveOf(RETRO_DEVICE_INDEX_ANALOG_LEFT, axis) : 0);
 }
 
 static int32_t within(int32_t v, int32_t end) { return v < 0 ? 0 : v >= end ? end - 1 : v; }
@@ -229,7 +241,11 @@ static int zodiacStick(unsigned axis, unsigned less, unsigned more) {
 	return pad ? pad * 32767 : input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, axis);
 }
 
+static unsigned stickHeld;   // what the left stick presses of the pad this frame
+static bool pressed(unsigned id) { return input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, id) || (stickHeld >> id & 1); }
+
 static void readInput(void) {
+	stickHeld = stickDpad && !onZodiac() ? stickDpadHeld(input_state_cb, 0) : 0;
 	readStylus();
 	if (onZodiac()) {
 		uint32_t held = 0;
@@ -250,19 +266,19 @@ static void readInput(void) {
 		for (int i = 0; i < T3_PAD; i++) {
 			// (Voice Memo would leave a game, which has no use for it)
 			bool const none = someGame() && t3Pad[i].button == T3_BUTTON_MEMO;
-			held |= !none && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, t3Pad[i].id) ? 1u << t3Pad[i].button : 0;
+			held |= !none && pressed(t3Pad[i].id) ? 1u << t3Pad[i].button : 0;
 		}
 		t3Buttons(t3, held);
-		t3PowerButton(t3, input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START));
+		t3PowerButton(t3, pressed(RETRO_DEVICE_ID_JOYPAD_START));
 		t3Pen(t3, palm.input.pen, palm.input.penX, palm.input.penY);
 		return;
 	}
 	palm.input.buttons = 0;
 	for (int i = 0; i < BUTTONS; i++) {
-		palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id) ? buttons[i].button : 0;
+		palm.input.buttons |= pressed(buttons[i].id) ? buttons[i].button : 0;
 	}
-	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT) ? leftButton : 0;
-	palm.input.buttons |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT) ? rightButton : 0;
+	palm.input.buttons |= pressed(RETRO_DEVICE_ID_JOYPAD_LEFT) ? leftButton : 0;
+	palm.input.buttons |= pressed(RETRO_DEVICE_ID_JOYPAD_RIGHT) ? rightButton : 0;
 }
 
 // Where the stylus is, for a player moving it with a stick: a cross with the picture's colours turned round
@@ -343,7 +359,11 @@ void retro_run(void) {
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		bool const before = strip;
+		bool const was = stickDpad;
 		readOptions();
+		if (stickDpad != was) {
+			giveDescriptors();
+		}
 		if (strip != before && !t3) {
 			struct retro_system_av_info info;
 			retro_get_system_av_info(&info);

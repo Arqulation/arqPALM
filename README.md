@@ -38,7 +38,8 @@ game's own file is never written to. Delete that file to start afresh.
 | Left, Right | Date Book and Address Book, or Date Book and Memo Pad (an option) |
 | Y, X, B, A | Date Book, Address Book, To Do, Memo Pad |
 | Start | Power |
-| Left stick, R | moves the stylus, puts it down |
+| Left stick | the pad as well, or the stylus (the option Left Stick as D-Pad, on at first) |
+| Right stick, R | moves the stylus, puts it down |
 
 A mouse or a finger on the picture is the stylus too. While a game is in, the four program buttons are the game's
 alone: one it has no use for doesn't leave it, as it would on a real Palm. The strip's Home button does.
