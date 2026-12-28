@@ -338,6 +338,7 @@ void ma2Reset(struct T3*);
 void ma2Run(struct T3*, uint32_t ticks);
 uint32_t ma2Read(struct T3*, uint32_t at);
 void ma2Write(struct T3*, uint32_t at, uint8_t value);
+void ma2Drop(struct T3*);   // forgets what it played so far
 void ma2Mix(struct T3*, int16_t out[MA2_PAIRS * 2]);   // adds what it played in the frame just run
 // w4200.c, by what is in its window
 void w4200Reset(struct T3*);

@@ -335,7 +335,7 @@ static int pass(struct T3* t3, const struct PalmFiles* files, uint32_t time, boo
 		}
 		t3Run(t3, T3_FRAME);
 		t3->chip.soundCount = 0;
-		t3->ma2.mixed = 0;
+		ma2Drop(t3);
 	}
 	if (in.mounting) {
 		mount(t3, false);

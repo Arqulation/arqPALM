@@ -24,6 +24,7 @@ enum { ALONE = 1, HOLDS = 4, SHAKES = 8, LINGERS = 2 };   // an operator's first
 enum { SAMPLES = 49716, WAVE = 1024, QUIET = 0x380, SILENT = 0x3ff, MINUS = 0x8000, NOTHING = 0x7fff };
 
 static uint16_t sine[WAVE / 4];   // as attenuation, 256 steps for 6 dB
+static uint16_t power[256];       // what the first 256 steps leave
 
 static void tables(void) {
 	for (int n = 0; n < WAVE / 4; ++n) {
@@ -31,6 +32,9 @@ static void tables(void) {
 	}
 	struct Ymf262 other;   // (makes the tables that are taken from it)
 	ymf262Power(&other, YMF262_SAMPLE);
+	for (unsigned n = 0; n < 256; ++n) {
+		power[n] = (uint16_t) ymf262Volume(n);
+	}
 }
 
 static void queueLine(struct T3* t3) {
@@ -101,7 +105,11 @@ static void envelope(struct Ma2Operator* o, uint32_t clock) {
 	if (o->state == YMF262_DECAY && o->envelope >= o->sustain) {
 		o->state = YMF262_SUSTAIN;
 	}
-	unsigned const rate = o->rates[o->state], by = ymf262Turn(rate, clock);
+	unsigned const rate = o->rates[o->state];
+	if (rate < 48 && clock & ((1u << (11 - rate / 4)) - 1)) {
+		return;   // (a slow one, between its turns)
+	}
+	unsigned const by = ymf262Turn(rate, clock);
 	if (o->state != YMF262_ATTACK) {
 		o->envelope = (uint16_t) (o->envelope + by < SILENT ? o->envelope + by : SILENT);
 	} else if (rate < 62) {
@@ -159,7 +167,8 @@ static int32_t sample(const struct Ma2* c, int at, uint32_t slow, int32_t bend) 
 	if (wave == NOTHING) {
 		return 0;
 	}
-	int32_t const volume = ymf262Volume((wave & 0x7fff) + (level < SILENT ? level : SILENT) * 4);
+	unsigned const quiet = (wave & 0x7fff) + (level < SILENT ? level : SILENT) * 4;
+	int32_t const volume = quiet >> 8 < 16 ? power[quiet & 255] >> (quiet >> 8) : 0;
 	return wave & MINUS ? -volume : volume;
 }
 
@@ -192,13 +201,14 @@ static int32_t voiceSample(struct Ma2* c, int voice, uint32_t slow) {
 #undef NEXT
 }
 
-// One of the chip's own samples
-static void clockVoices(struct Ma2* c, int32_t out[2]) {
+// The chip's next samples, one voice after the other: its registers stay as they are meanwhile
+static void clockVoices(struct Ma2* c, int32_t (*out)[2], int count) {
 	static const uint32_t speeds[4] = { 155504, 345565, 509709, 604740 };   // 1.8, 4, 5.9 and 7 times a second
 	static const uint16_t depths[4] = { 129, 254, 513, 1022 };              // 3.4, 6.7, 13.5 and 26.8 cents
-	out[0] = out[1] = 0;
-	++c->clock;
-	if (!c->sounding) {
+	memset(out, 0, (size_t) count * sizeof(*out));
+	uint32_t const before = c->clock;
+	c->clock += (uint32_t) count;
+	if (!c->sounding || !count) {
 		return;
 	}
 	bool any = false;
@@ -207,34 +217,65 @@ static void clockVoices(struct Ma2* c, int32_t out[2]) {
 		if (voice & 4 && four(c, voice - 4)) {
 			continue;   // (its operators are the other's)
 		}
-		uint32_t const slow = c->clock * speeds[c->registers[SHAPES + voice] >> 6];
-		int const count = four(c, voice) ? 4 : 2, bend = swing(slow) * (c->registers[BENDS + voice] & 7);
-		bool heard = false;
-		for (int n = 0; n < count; ++n) {
-			struct Ma2Operator* const o = &c->operator[operatorOf(voice, n)];
-			if (o->state == YMF262_RELEASE && o->envelope == SILENT) {
-				continue;
-			}
-			heard = true;
-			envelope(o, c->clock);
-			uint32_t step = o->step;
-			if (c->registers[OPERATORS + operatorOf(voice, n)] & SHAKES) {
-				step = (uint32_t) ((int32_t) step + (int32_t) ((int64_t) step * depths[c->registers[OPERATORS + operatorOf(voice, n) + 0x80] >> 6] * bend / (64 * 65536)));
-			}
-			o->phase = (o->phase + step) & 0xfffff;
-		}
-		if (!heard) {
-			continue;
-		}
-		any = true;
+		uint32_t const speed = speeds[c->registers[SHAPES + voice] >> 6];
+		int const operators = four(c, voice) ? 4 : 2, bends = c->registers[BENDS + voice] & 7;
 		// Volumes go by the square, as MIDI's do
 		int const note = c->registers[VOLUMES + voice] & 31, song = c->registers[LOUDNESS + voice] & 31, side = c->registers[SIDES + voice] & 127;
-		int64_t const loud = (int64_t) voiceSample(c, voice, slow) * (note * note) * (song * song) * (master * master);
-		int32_t const level = (int32_t) (loud / (31 * 31 * 31 * 31 * 31 * 31 / 64)) / 64;
-		out[0] += level * (side > 64 ? 127 - side : 64) / 64;
-		out[1] += level * (side < 64 ? side : 64) / 64;
+		int64_t const loud = (int64_t) (note * note) * (song * song) * (master * master);
+		int const left = side > 64 ? 127 - side : 64, right = side < 64 ? side : 64;
+		bool heard = false;
+		for (int i = 0; i < count; ++i) {
+			uint32_t const clock = before + 1 + (uint32_t) i, slow = clock * speed;
+			heard = false;
+			for (int n = 0; n < operators; ++n) {
+				int const at = operatorOf(voice, n);
+				struct Ma2Operator* const o = &c->operator[at];
+				if (o->state == YMF262_RELEASE && o->envelope == SILENT) {
+					continue;
+				}
+				heard = true;
+				envelope(o, clock);
+				uint32_t step = o->step;
+				if (bends && c->registers[OPERATORS + at] & SHAKES) {
+					step = (uint32_t) ((int32_t) step + (int32_t) ((int64_t) step * depths[c->registers[OPERATORS + at + 0x80] >> 6] * (swing(slow) * bends) / (64 * 65536)));
+				}
+				o->phase = (o->phase + step) & 0xfffff;
+			}
+			if (!heard) {
+				break;   // (nor will it be until its next key)
+			}
+			int32_t const level = (int32_t) (voiceSample(c, voice, slow) * loud / (31 * 31 * 31 * 31 * 31 * 31 / 64)) / 64;
+			out[i][0] += level * left / 64;
+			out[i][1] += level * right / 64;
+		}
+		any |= heard;
 	}
 	c->sounding = any;
+}
+
+// Plays up to now. Its samples come a little faster than those that are heard
+static void catchUp(struct Ma2* c) {
+	enum { PAIRS = 64 };
+	while (c->part >= T3_CLOCK) {
+		uint64_t const due = c->part / T3_CLOCK;
+		int const pairs = due < PAIRS ? (int) due : PAIRS;
+		int32_t samples[PAIRS + PAIRS / 16 + 2][2];
+		clockVoices(c, samples, (int) ((c->between + (uint32_t) pairs * SAMPLES) / T3_RATE));
+		const int32_t (*next)[2] = (const int32_t (*)[2]) samples;
+		for (int i = 0; i < pairs; ++i) {
+			for (c->between += SAMPLES; c->between >= T3_RATE; c->between -= T3_RATE, ++next) {
+				memcpy(c->last, c->next, sizeof(c->last));
+				memcpy(c->next, *next, sizeof(c->next));
+			}
+			if (c->mixed < T3_PAIRS) {
+				for (int side = 0; side < 2; ++side) {
+					c->mix[c->mixed][side] = (int32_t) (c->last[side] + (int64_t) (c->next[side] - c->last[side]) * c->between / T3_RATE) / 2;
+				}
+				++c->mixed;
+			}
+		}
+		c->part -= (uint64_t) pairs * T3_CLOCK;
+	}
 }
 
 // --- The queue ---
@@ -280,25 +321,20 @@ static void queueRun(struct T3* t3, uint32_t ticks) {
 void ma2Run(struct T3* t3, uint32_t ticks) {
 	struct Ma2* const c = &t3->ma2;
 	queueRun(t3, ticks);
-	// Its samples come a little faster than those that are played
 	c->part += ticks * (uint64_t) T3_RATE;
-	for (; c->part >= T3_CLOCK; c->part -= T3_CLOCK) {
-		for (c->between += SAMPLES; c->between >= T3_RATE; c->between -= T3_RATE) {
-			c->last[0] = c->next[0];
-			c->last[1] = c->next[1];
-			clockVoices(c, c->next);
-		}
-		if (c->mixed < T3_PAIRS) {
-			for (int side = 0; side < 2; ++side) {
-				c->mix[c->mixed][side] = (int32_t) (c->last[side] + (int64_t) (c->next[side] - c->last[side]) * c->between / T3_RATE) / 2;
-			}
-			++c->mixed;
-		}
+	if (c->part >= T3_FRAME * (uint64_t) T3_RATE) {
+		catchUp(c);
 	}
+}
+
+void ma2Drop(struct T3* t3) {
+	catchUp(&t3->ma2);
+	t3->ma2.mixed = 0;
 }
 
 void ma2Mix(struct T3* t3, int16_t out[MA2_PAIRS * 2]) {
 	struct Ma2* const c = &t3->ma2;
+	catchUp(c);
 	for (uint32_t i = 0; i < c->mixed * 2; ++i) {
 		int32_t const sum = out[i] + c->mix[i / 2][i & 1];
 		out[i] = (int16_t) (sum < -32768 ? -32768 : sum > 32767 ? 32767 : sum);
@@ -364,6 +400,7 @@ void ma2Write(struct T3* t3, uint32_t at, uint8_t value) {
 		queueLine(t3);
 		return;
 	}
+	catchUp(c);
 	c->registers[number] = value;
 	if (number == WANTED || number == RUNS) {
 		queueLine(t3);

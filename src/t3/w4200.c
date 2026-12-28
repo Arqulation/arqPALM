@@ -120,18 +120,24 @@ static struct Mix mixOf(unsigned operation, uint16_t brush, uint16_t mask) {
 	return (struct Mix) { out[3], out[2], out[1], out[0] };
 }
 
-static void mixLine(struct Mix m, uint16_t* restrict to, const uint16_t* restrict source, const bool* restrict clear, int width) {
+// Where clear is set, all 16 bits of it, a dot stays as it was
+static void mixLine(struct Mix m, uint16_t* restrict to, const uint16_t* restrict source, const uint16_t* restrict clear, int width) {
+	bool const plain = m.setSet == 0xffff && m.setClear == 0xffff && !m.clearSet && !m.clearClear;
 	if (!source) {
 		for (int i = 0; i < width; ++i) {
 			to[i] = (uint16_t) ((to[i] & m.clearSet) | (~to[i] & m.clearClear));
+		}
+	} else if (clear && plain) {
+		for (int i = 0; i < width; ++i) {
+			to[i] = (uint16_t) ((to[i] & clear[i]) | (source[i] & ~clear[i]));
 		}
 	} else if (clear) {
 		for (int i = 0; i < width; ++i) {
 			uint16_t const s = source[i], t = to[i];
 			uint16_t const out = (uint16_t) ((t & ((s & m.setSet) | (~s & m.clearSet))) | (~t & ((s & m.setClear) | (~s & m.clearClear))));
-			to[i] = clear[i] ? t : out;
+			to[i] = (uint16_t) ((t & clear[i]) | (out & ~clear[i]));
 		}
-	} else if (m.setSet == 0xffff && m.setClear == 0xffff && !m.clearSet && !m.clearClear) {
+	} else if (plain) {
 		memcpy(to, source, (size_t) width * 2);
 	} else {
 		for (int i = 0; i < width; ++i) {
@@ -142,7 +148,7 @@ static void mixLine(struct Mix m, uint16_t* restrict to, const uint16_t* restric
 }
 
 // One line of a picture, from its source when there is one.
-static void drawLineBy(struct T3* t3, unsigned operation, int x, int y, int width, const uint16_t* source, const bool* clear) {
+static void drawLineBy(struct T3* t3, unsigned operation, int x, int y, int width, const uint16_t* source, const uint16_t* clear) {
 	struct W4200* const g = &t3->w4200;
 	uint32_t const first = *reg(g, CLIP_FIRST), end = *reg(g, CLIP_END), pitch = *reg(g, TARGET_PITCH) & 0x3fff;
 	int const left = (int) (first & 0x3fff), right = (int) (end & 0x3fff);
@@ -163,17 +169,19 @@ static void drawLineBy(struct T3* t3, unsigned operation, int x, int y, int widt
 	}
 }
 
-static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, const bool* clear) {
+static void drawLine(struct T3* t3, int x, int y, int width, const uint16_t* source, const uint16_t* clear) {
 	drawLineBy(t3, *reg(&t3->w4200, DRAW_CONTROL) >> 17 & 0xff, x, y, width, source, clear);
 }
 
-static uint16_t blend(uint16_t over, uint16_t under, unsigned cover) {
-	unsigned out = 0;
-	for (unsigned at = 0; at < 16; at += at ? 6 : 5) {   // blue, green, red
-		unsigned const most = at == 5 ? 63 : 31;
-		out |= (((over >> at & most) * cover + (under >> at & most) * (15 - cover) + 7) / 15) << at;
+// A line of one picture over another, by how much of it covers each dot in 15ths
+static void blendLine(uint16_t* restrict out, const uint16_t* restrict over, const uint16_t* restrict under, const uint8_t* restrict covers, int width) {
+	for (int i = 0; i < width; ++i) {
+		uint16_t const a = over[i], b = under[i], cover = covers[i], rest = (uint16_t) (15 - cover);
+		uint16_t const red = (uint16_t) ((uint16_t) ((a >> 11) * cover + (b >> 11) * rest + 7) / 15);
+		uint16_t const green = (uint16_t) ((uint16_t) ((a >> 5 & 63) * cover + (b >> 5 & 63) * rest + 7) / 15);
+		uint16_t const blue = (uint16_t) ((uint16_t) ((a & 31) * cover + (b & 31) * rest + 7) / 15);
+		out[i] = (uint16_t) (red << 11 | green << 5 | blue);
 	}
-	return (uint16_t) out;
 }
 
 // Two dots mixed, by how much of the second in 32nds: the three colours are spread out so that each has room
@@ -235,12 +243,12 @@ static void copy(struct T3* t3, uint32_t from, uint32_t to, uint32_t size, bool 
 	uint32_t const fromX = from >> 16 & 0x3fff, fromY = from & 0x3fff;
 	bool const upwards = at == (*reg(g, TARGET_AT) & 0xfffffe) && y > (int) fromY;
 	static uint16_t line[0x1000];
-	static bool out[0x1000];
+	static uint16_t out[0x1000];
 	for (int i = 0; i < height; ++i) {
 		int const row = upwards ? height - 1 - i : i;
 		readLine(t3, at + ((fromY + (uint32_t) row) * pitch + fromX) * 2, width, line);
 		for (int j = 0; clear && j < width; ++j) {
-			out[j] = line[j] == clearColour;
+			out[j] = line[j] == clearColour ? 0xffff : 0;
 		}
 		drawLine(t3, x, y + row, width, line, clear ? out : NULL);
 	}
@@ -254,7 +262,7 @@ static void picture(struct T3* t3, const uint32_t* words, uint32_t count) {
 	uint32_t const size = (count - 2) * 4;
 	unsigned const kind = *reg(g, DRAW_CONTROL) >> 12 & 15;
 	static uint16_t line[0x1000];
-	static bool clear[0x1000];
+	static uint16_t clear[0x1000];
 	uint32_t const step = kind == PICTURE_BITS || kind == PICTURE_BITS_CLEAR ? (uint32_t) (width + 31) / 32 * 4 : kind == PICTURE_COLOURS ? (uint32_t) (width + 1) / 2 * 4 : 0;
 	if (count < 2 || (!step && kind != PICTURE_COVER)) {
 		say(t3, "unknown picture", kind, words[1]);
@@ -268,12 +276,14 @@ static void picture(struct T3* t3, const uint32_t* words, uint32_t count) {
 				return;
 			}
 			uint32_t const from = *reg(g, COVER_FROM), pitch = *reg(g, COVER_PITCH) & 0x3fff;
+			static uint16_t over[0x1000], under[0x1000];
+			static uint8_t covers[0x1000];
 			for (int i = 0; i < width; ++i) {
-				unsigned const cover = data[(first + (uint32_t) i) / 2] >> ((first + (uint32_t) i) & 1) * 4 & 15;
-				const uint8_t* const over = w4200Memory(t3, (*reg(g, COVER_AT) & 0xfffffe) + (((from & 0xffff) + (uint32_t) row) * pitch + (from >> 16) + (uint32_t) i) * 2);
-				const uint8_t* const under = w4200Memory(t3, (*reg(g, TARGET_AT) & 0xfffffe) + ((uint32_t) (y + row) * (*reg(g, TARGET_PITCH) & 0x3fff) + (uint32_t) (x + i)) * 2);
-				line[i] = over && under ? blend((uint16_t) (over[0] | over[1] << 8), (uint16_t) (under[0] | under[1] << 8), cover) : 0;
+				covers[i] = data[(first + (uint32_t) i) / 2] >> ((first + (uint32_t) i) & 1) * 4 & 15;
 			}
+			readLine(t3, (*reg(g, COVER_AT) & 0xfffffe) + (((from & 0xffff) + (uint32_t) row) * pitch + (from >> 16)) * 2, width, over);
+			readLine(t3, (*reg(g, TARGET_AT) & 0xfffffe) + ((uint32_t) (y + row) * (*reg(g, TARGET_PITCH) & 0x3fff) + (uint32_t) x) * 2, width, under);
+			blendLine(line, over, under, covers, width);
 			drawLine(t3, x, y + row, width, line, NULL);
 			continue;
 		}
@@ -289,7 +299,7 @@ static void picture(struct T3* t3, const uint32_t* words, uint32_t count) {
 		for (int i = 0; i < width; ++i) {
 			bool const set = from[i >> 3] << (i & 7) & 0x80;
 			line[i] = (uint16_t) *reg(g, set ? BITS_FRONT : BITS_BACK);
-			clear[i] = !set;
+			clear[i] = set ? 0 : 0xffff;
 		}
 		drawLine(t3, x, y + row, width, line, kind == PICTURE_BITS_CLEAR ? clear : NULL);
 	}

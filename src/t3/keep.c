@@ -56,6 +56,6 @@ void t3Leave(struct T3* t3) {
 		}
 		t3Run(t3, T3_FRAME);
 		t3->chip.soundCount = 0;
-		t3->ma2.mixed = 0;
+		ma2Drop(t3);
 	}
 }
