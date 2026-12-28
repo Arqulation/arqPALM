@@ -4,6 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "t3.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 // The Zodiac's graphics chip, ATI's Imageon W4200, which has no public manual: what is here was read off how the system's own
@@ -291,8 +292,34 @@ static void picture(struct T3* t3, const uint32_t* words, uint32_t count) {
 	}
 }
 
+// Lines from each point to the next, their y in the upper half. A line leaves out its last dot, which the next one starts with:
+// the driver gives the last point twice for that. (Which dots the chip takes on the way at a slant is not known: the nearest)
+static void lines(struct T3* t3, const uint32_t* points, uint32_t count) {
+	for (uint32_t i = 0; i + 1 < count; ++i) {
+		int x = (int16_t) points[i], y = (int16_t) (points[i] >> 16);
+		int const toX = (int16_t) points[i + 1], toY = (int16_t) (points[i + 1] >> 16);
+		int const across = abs(toX - x), down = abs(toY - y), stepX = x < toX ? 1 : -1, stepY = y < toY ? 1 : -1;
+		int left = across > down ? across : down, off = across - down;
+		do {
+			drawLine(t3, x, y, 1, NULL, NULL);
+			int const twice = off * 2;
+			if (twice > -down) {
+				off -= down;
+				x += stepX;
+			}
+			if (twice < across) {
+				off += across;
+				y += stepY;
+			}
+		} while (--left > 0);
+	}
+}
+
 static void command(struct T3* t3, unsigned number, const uint32_t* words, uint32_t count) {
 	switch (number) {
+	case 0x15:
+		lines(t3, words, count);
+		break;
 	case 0x19:
 		picture(t3, words, count);
 		break;
