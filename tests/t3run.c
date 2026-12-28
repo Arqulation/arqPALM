@@ -67,6 +67,15 @@ static void say(struct T3* t3, const char* what, uint32_t address, uint32_t valu
 	if (only) {
 		if (strstr(only, what)) {
 			printf("%s %x = %08x\n", what, address, value);
+			// (with the registers and what they lead to, for a load or store that wasn't let through)
+			for (int i = 0; i < 16 && !strcmp(what, "data fault"); ++i) {
+				uint32_t const r = t3->cpu.r[i];
+				printf("  r%d %08x:", i, r);
+				for (uint32_t k = 0; k < (i == 13 ? 160u : 8u); ++k) {
+					printf(" %08x", t3Peek(t3, (r & ~3u) + k * 4, 4));
+				}
+				putchar('\n');
+			}
 		}
 		return;
 	}
