@@ -485,6 +485,7 @@ void mx1Run(struct T3* t3, uint32_t ticks) {
 		mx1Pin(t3, CARD_PORT, CARD_LOCK_PIN, !cardHere(t3));   // (high when its switch forbids writing)
 	}
 	soundRun(t3, ticks);
+	ma2Run(t3, ticks);
 	m->samplePart += ticks;
 	while (m->samplePart >= T3_CLOCK / 512) {
 		m->samplePart -= T3_CLOCK / 512;
@@ -954,6 +955,9 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 }
 
 uint32_t mx1Read(struct T3* t3, uint32_t physical, int size) {
+	if (physical >> 24 == MA2_AT >> 24) {
+		return ma2Read(t3, physical - MA2_AT);
+	}
 	uint32_t const at = physical & ~3u;
 	uint32_t value = (at - W4200_AT < W4200_WINDOW ? w4200Read(t3, at - W4200_AT) : readUnit(t3, at)) >> (physical & 3) * 8;
 	value = size == 4 ? value : value & ((1u << size * 8) - 1);
@@ -963,6 +967,10 @@ uint32_t mx1Read(struct T3* t3, uint32_t physical, int size) {
 
 void mx1Write(struct T3* t3, uint32_t physical, uint32_t value, int size) {
 	value = size == 4 ? value : value & ((1u << size * 8) - 1);
+	if (physical >> 24 == MA2_AT >> 24) {
+		ma2Write(t3, physical - MA2_AT, (uint8_t) value);
+		return;
+	}
 	say(t3, "write", physical, value);
 	unsigned const shift = (physical & 3) * 8;
 	if (physical - W4200_AT < W4200_WINDOW) {
@@ -998,6 +1006,7 @@ void mx1Reset(struct T3* t3) {
 	}
 	cardUnitReset(t3);
 	w4200Reset(t3);
+	ma2Reset(t3);
 	t3->chip.intMask = LINE_NORMAL | LINE_FAST;
 	t3->chip.intFast = LINE_FAST;
 }

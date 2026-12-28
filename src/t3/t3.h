@@ -157,6 +157,25 @@ struct W4200 {
 	uint32_t beam;   // how far into its picture
 };
 
+// Its music chip (ma2.c)
+enum { MA2_AT = 0x15000000, MA2_OPERATORS = 32, MA2_PAIRS = 800 };
+struct Ma2Operator {
+	uint32_t phase, step;      // 10.10 bits fixed point, and what it moves by a sample
+	int16_t output, prior;     // the last two samples of a voice's first
+	uint16_t envelope, level, sustain;   // 0 loudest to 1023, 3/32 dB each
+	uint8_t state, rates[4], unused;
+};
+struct Ma2 {
+	struct Ma2Operator operator[MA2_OPERATORS];
+	uint8_t registers[512], index, queued, queue[64];
+	bool sounding;
+	uint8_t unused;
+	uint32_t waited, clock;    // ticks of the queue's first wait, and samples
+	uint32_t between, mixed;
+	uint64_t part;
+	int32_t last[2], next[2], mix[MA2_PAIRS][2];
+};
+
 // The memory card's slot (slot.c): its chip, and what the card is at
 struct T3Slot {
 	uint16_t command[3], control, pins, pinLets, index;
@@ -207,6 +226,7 @@ struct T3 {
 	bool zodiac;
 	struct Mx1 mx1;
 	struct W4200 w4200;
+	struct Ma2 ma2;
 	uint64_t instructions;
 	bool idle;
 	bool asleep;
@@ -313,6 +333,12 @@ uint32_t t3ChipRead(struct T3*, uint32_t physical, int size);
 void t3ChipWrite(struct T3*, uint32_t physical, uint32_t value, int size);
 uint32_t t3NextEvent(const struct T3*);
 void t3Interrupt(struct T3*, int number, bool on);
+// ma2.c
+void ma2Reset(struct T3*);
+void ma2Run(struct T3*, uint32_t ticks);
+uint32_t ma2Read(struct T3*, uint32_t at);
+void ma2Write(struct T3*, uint32_t at, uint8_t value);
+void ma2Mix(struct T3*, int16_t out[MA2_PAIRS * 2]);   // adds what it played in the frame just run
 // w4200.c, by what is in its window
 void w4200Reset(struct T3*);
 bool w4200Lies(const struct T3* t3);

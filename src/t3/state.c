@@ -13,8 +13,8 @@
 enum { PAGE = 4096, PAGES = T3_RAM_SIZE / PAGE };
 
 struct Header { char name[8]; uint32_t mark, unused; };
-static const char stateNames[2][9] = { "arqT3 4\0", "arqZod 1" };
-enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 + sizeof(struct T3Slot), ZODIAC_REST = sizeof(struct Mx1) + sizeof(struct W4200) };
+static const char stateNames[2][9] = { "arqT3 4\0", "arqZod 2" };
+enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(struct T3Chip) + 8 + 4 + 2 + sizeof(struct T3Slot), ZODIAC_REST = sizeof(struct Mx1) + sizeof(struct W4200) + sizeof(struct Ma2) };
 
 static size_t memoryAt(const struct T3* t3) { return sizeof(struct Header) + STATE_REST + (t3->zodiac ? ZODIAC_REST : 0); }
 
@@ -42,6 +42,7 @@ static void parts(struct T3* t3, uint8_t* at, bool save) {
 	if (t3->zodiac) {
 		part(&at, &t3->mx1, sizeof(t3->mx1), save);
 		part(&at, &t3->w4200, sizeof(t3->w4200), save);
+		part(&at, &t3->ma2, sizeof(t3->ma2), save);
 	}
 }
 

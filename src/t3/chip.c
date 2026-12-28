@@ -750,6 +750,9 @@ void t3Sound(struct T3* t3, int16_t before[4], int16_t out[T3_PAIRS * 2]) {
 		before[2 + side] = (int16_t) (c->sound[count - 1] >> side * 16);
 	}
 	c->soundCount = 0;
+	if (t3->zodiac) {
+		ma2Mix(t3, out);
+	}
 }
 
 void t3Stick(struct T3* t3, int x, int y) {
