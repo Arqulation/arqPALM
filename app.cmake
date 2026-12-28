@@ -26,9 +26,12 @@ set(APP_SYSTEM_palm "Palm OS" palmos "palm - palm os")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. APP_BUTTON_NAMES names them in the menus,
 # - for one the core doesn't use, and APP_BUTTON_ORDER lists them by libretro's numbers.
-# A, S, Z and X are the four application buttons.
-set(APP_KEYS Z A NONE RETURN UP DOWN NONE NONE X S NONE NONE NONE NONE NONE NONE)
-set(APP_BUTTON_NAMES "To Do" "Date Book" - Power Up Down - - "Memo Pad" "Address Book" - "Stylus" - - - -)
-set(APP_BUTTON_ORDER 4 5 1 9 0 8 11 3 2 6 7 10 12 13 14 15)
+# A, S, Z and X are the four application buttons, and the Zodiac's ring of four. The machines differ in the
+# rest: L is the middle of the Tungsten T3's pad and a trigger of the Zodiac's, and R its other one, which
+# puts its stylus down with R2.
+set(APP_KEYS Z A BACKSPACE RETURN UP DOWN LEFT RIGHT X S Q W TAB E NONE NONE)
+set(APP_BUTTON_NAMES "To Do" "Date Book" "Function" Power Up Down Left Right "Memo Pad" "Address Book" "Centre, Left Trigger" "Stylus, Right Trigger"
+	"Stick Press" "Stylus (Zodiac)" "Stick Press" Home)
+set(APP_BUTTON_ORDER 4 5 6 7 1 9 0 8 10 11 12 14 13 2 3 15)
 # Help texts that name the console's buttons and what the app draws over its picture.
 set(APP_HELP_SWAP "Off: A is Memo Pad and B To Do. On: A and B swap, and X and Y.")

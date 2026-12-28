@@ -7,7 +7,7 @@ It runs fourteen machines with their own system, puts a game in and starts it:
 - in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000;
 - with an ARM processor and Palm OS 5: Palm Tungsten T3. It is new here. It is quick on ARM (64-bit and 32-bit) and x86-64
   hosts, which have a recompiler for it; on others it needs a very fast device;
-- the Tapwave Zodiac, a console with Palm OS 5 and a stick, which has only just begun to work.
+- the Tapwave Zodiac, a console with Palm OS 5 and a stick.
 
 Of the older ones the m515 runs the most. `docs/ROADMAP.md` has what is left.
 
