@@ -325,7 +325,9 @@ static uint16_t touchExchange(void* context, uint16_t out, unsigned bits) {
 }
 
 // The card's slot, as the m515's system works it: port E's fourth pin switches its power on when low, port J's fourth
-// chooses it, and its being there joins port D's sixth pin (IRQ2) to port E's eighth, which is low while the slot is off.
+// chooses it, and its being there joins port D's sixth pin (IRQ2) to port E's eighth: the system takes a card to be in when the
+// two are the same. It drives the latter low while the slot is off and lets go of it while it is on, and still has to see the
+// two differ without a card, and the former change when one goes: so the board holds that line low, weakly.
 // Port F's seventh is its write protection's switch, high when that is on.
 enum { CARD_LOCKED = 0x40, CARD_POWER = 0x08, CARD_SELECT = 0x08, CARD_THERE = 0x20, CARD_LINE = 0x80 };
 
@@ -389,8 +391,11 @@ static uint8_t pins(void* context, enum DbPort port) {
 	if (port == DB_PORT_M && palm->m.input.pen && palmModels[palm->model].chip == DB_FIRST) {
 		p &= (uint8_t) ~0x40;
 	}
-	if (port == DB_PORT_D && palm->m.card.in && !(dbOutputs(&palm->m.db, DB_PORT_E) & CARD_LINE)) {
+	if (port == DB_PORT_D && palm->m.card.in && !(dbHighs(&palm->m.db, DB_PORT_E) & CARD_LINE)) {
 		p &= (uint8_t) ~CARD_THERE;
+	}
+	if (port == DB_PORT_E && palmHasSlot(palm)) {
+		p &= (uint8_t) ~CARD_LINE;
 	}
 	if (port == DB_PORT_F && palm->m.card.in) {
 		p &= (uint8_t) ~CARD_LOCKED;

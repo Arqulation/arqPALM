@@ -267,6 +267,10 @@ uint8_t dbOutputs(const struct DbState* s, enum DbPort port) {
 	return (uint8_t) (s->r[PORTS + 8 * port + DATA] | ~drives(s, port));
 }
 
+uint8_t dbHighs(const struct DbState* s, enum DbPort port) {
+	return s->r[PORTS + 8 * port + DATA] & drives(s, port);
+}
+
 // Every pin of a port: the chip's where it drives, else the board's
 static uint8_t portPins(const struct DbState* s, const struct DbBoard* board, enum DbPort port) {
 	uint8_t const driven = drives(s, port);

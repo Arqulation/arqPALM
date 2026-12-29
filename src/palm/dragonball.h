@@ -95,6 +95,8 @@ void dbRun(struct DbState* s, const struct DbBoard* board);
 void dbPins(struct DbState* s, const struct DbBoard* board);
 // A port's outputs as the board sees them: 1 where it isn't driven
 uint8_t dbOutputs(const struct DbState* s, enum DbPort port);
+// Those it drives high itself
+uint8_t dbHighs(const struct DbState*, enum DbPort);
 uint8_t dbVector(const struct DbState* s);
 struct DbMap dbMap(const struct DbState* s);
 // The address lines its DRAM controller hands to a chip of 16 MB, a bit for each
