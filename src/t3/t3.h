@@ -385,6 +385,15 @@ void t3PowerButton(struct T3*, bool held);
 void t3Pin(struct T3*, int pin, bool high);
 // What it played in the frame just run, at 48,000 pairs a second: T3_PAIRS of them, going on from before, the last two of the frame before
 enum { T3_RATE = 48000, T3_PAIRS = T3_RATE / 60 };
+
+// Whole T3_CLOCKs, and T3_RATEs, in a count below 2^46 and 2^39: the same as dividing by them, but a 32-bit ARM has no
+// division of 64 bits, and these are done for every sample and event
+static inline uint32_t t3Clocks(uint64_t count) { return (uint32_t) (count >> 14) / (T3_CLOCK >> 14); }
+static inline int32_t t3OfClock(int64_t count) { return count < 0 ? -(int32_t) t3Clocks((uint64_t) -count) : (int32_t) t3Clocks((uint64_t) count); }
+static inline int32_t t3OfRate(int64_t count) {
+	uint32_t const whole = (uint32_t) ((uint64_t) (count < 0 ? -count : count) >> 7) / (T3_RATE >> 7);
+	return count < 0 ? -(int32_t) whole : (int32_t) whole;
+}
 void t3Sound(struct T3*, int16_t before[4], int16_t out[T3_PAIRS * 2]);
 // The stylus on the screen, in its dots
 void t3Pen(struct T3*, bool down, int x, int y);

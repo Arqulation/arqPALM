@@ -257,7 +257,7 @@ static void clockVoices(struct Ma2* c, int32_t (*out)[2], int count) {
 static void catchUp(struct Ma2* c) {
 	enum { PAIRS = 64 };
 	while (c->part >= T3_CLOCK) {
-		uint64_t const due = c->part / T3_CLOCK;
+		uint32_t const due = t3Clocks(c->part);
 		int const pairs = due < PAIRS ? (int) due : PAIRS;
 		int32_t samples[PAIRS + PAIRS / 16 + 2][2];
 		clockVoices(c, samples, (int) ((c->between + (uint32_t) pairs * SAMPLES) / T3_RATE));
@@ -269,7 +269,7 @@ static void catchUp(struct Ma2* c) {
 			}
 			if (c->mixed < T3_PAIRS) {
 				for (int side = 0; side < 2; ++side) {
-					c->mix[c->mixed][side] = (int32_t) (c->last[side] + (int64_t) (c->next[side] - c->last[side]) * c->between / T3_RATE) / 2;
+					c->mix[c->mixed][side] = (c->last[side] + t3OfRate((int64_t) (c->next[side] - c->last[side]) * c->between)) / 2;
 				}
 				++c->mixed;
 			}

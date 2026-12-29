@@ -106,16 +106,21 @@ void mx1Pin(struct T3* t3, int port, int pin, bool high) {
 // The clocks: a 32.768 kHz crystal times 512, then each loop's own factor
 static uint32_t loopRate(uint32_t factors) {
 	uint32_t const whole = factors >> 10 & 15, part = factors & 0x3ff, of = (factors >> 16 & 0x3ff) + 1, by = (factors >> 26 & 15) + 1;
-	return (uint32_t) (2ull * 16777216 * ((whole < 5 ? 5 : whole) * (uint64_t) of + part) / of / by);
+	static uint32_t last, rate;   // (asked for at every event, and set once)
+	if (!rate || factors != last) {
+		last = factors;
+		rate = (uint32_t) (2ull * 16777216 * ((whole < 5 ? 5 : whole) * (uint64_t) of + part) / of / by);
+	}
+	return rate;
 }
 
 // How many times a second a timer counts
 static uint32_t timerRate(const struct Mx1* m, const struct Mx1Timer* t) {
-	uint32_t const peripheral = loopRate(m->clocks[3]) / ((m->clocks[8] & 15) + 1);
-	uint32_t const by = (t->prescale & 0xff) + 1;
 	if (!(t->control & 1)) {
 		return 0;
 	}
+	uint32_t const peripheral = loopRate(m->clocks[3]) / ((m->clocks[8] & 15) + 1);
+	uint32_t const by = (t->prescale & 0xff) + 1;
 	switch (t->control >> 1 & 7) {
 	case 0:
 	case 3:
@@ -439,9 +444,11 @@ uint32_t mx1NextEvent(const struct T3* t3) {
 		const struct Mx1Timer* const t = &m->timer[i];
 		uint32_t const rate = timerRate(m, t);
 		if (rate && (t->control & 16)) {
-			uint64_t const wait = ((uint64_t) (uint32_t) (t->compare - t->count) * T3_CLOCK - t->part + rate - 1) / rate;
-			if (wait && wait < next) {
-				next = (uint32_t) wait;
+			// (divided only when it comes before the others)
+			uint32_t const counts = t->compare - t->count;
+			uint64_t const parts = (uint64_t) counts * T3_CLOCK - t->part;
+			if (counts && parts <= (uint64_t) (next - 1) * rate) {
+				next = (uint32_t) ((parts + rate - 1) / rate);
 			}
 		}
 	}
@@ -457,8 +464,8 @@ static void timerRun(struct T3* t3, int number, uint32_t ticks) {
 	struct Mx1Timer* const t = &t3->mx1.timer[number];
 	uint32_t const rate = timerRate(&t3->mx1, t);
 	uint64_t const all = t->part + (uint64_t) ticks * rate;
-	uint32_t const counts = (uint32_t) (all / T3_CLOCK), wait = t->compare - t->count;
-	t->part = (uint32_t) (all % T3_CLOCK);
+	uint32_t const counts = t3Clocks(all), wait = t->compare - t->count;
+	t->part = (uint32_t) (all - (uint64_t) counts * T3_CLOCK);
 	t->count += counts;
 	if (counts && wait && wait <= counts) {
 		t->status |= 1;

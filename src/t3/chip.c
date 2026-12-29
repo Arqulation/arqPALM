@@ -736,16 +736,29 @@ void t3Sound(struct T3* t3, int16_t before[4], int16_t out[T3_PAIRS * 2]) {
 	uint32_t const count = c->soundCount;
 	// (when the first of this frame came)
 	int64_t const first = length - c->soundPart - (int64_t) (count ? count - 1 : 0) * wait;
+	// Where each of what is heard lies: before the first, or so far into its pair
+	int64_t at = -first, into = 0;
+	int64_t const step = length / T3_PAIRS;
+	int32_t const rest = (int32_t) (length % T3_PAIRS);
+	int32_t over = 0, pair = 0;
 	for (int i = 0; i < T3_PAIRS; ++i) {
+		if (at >= 0) {
+			for (into = at - pair * wait; into >= wait; into -= wait) {
+				++pair;
+			}
+		}
 		// A pair late, so that the one after it is there as well
-		int64_t const at = length * i / T3_PAIRS - first;
-		int64_t n = at < 0 ? -1 : at / wait;
-		int64_t const part = at - n * wait;
-		n = n < (int64_t) count ? n : (int64_t) count - 1;
+		int32_t const n = at < 0 ? -1 : pair < (int32_t) count ? pair : (int32_t) count - 1;
+		int64_t const part = at < 0 ? at + wait : into;
+		at += step;
+		if ((over += rest) >= T3_PAIRS) {
+			over -= T3_PAIRS;
+			++at;
+		}
 		for (int side = 0; side < 2; ++side) {
 			int const to = n >= 0 ? (int16_t) (c->sound[n] >> side * 16) : before[2 + side];
 			int const from = n >= 1 ? (int16_t) (c->sound[n - 1] >> side * 16) : before[n ? side : 2 + side];
-			out[i * 2 + side] = (int16_t) (from + (to - from) * (part < 0 ? 0 : part > wait ? wait : part) / wait);
+			out[i * 2 + side] = (int16_t) (from + (t3->zodiac ? t3OfClock((to - from) * (part < 0 ? 0 : part)) : (to - from) * (int32_t) (part < 0 ? 0 : part) / (int32_t) wait));
 		}
 	}
 	for (int side = 0; side < 2 && count; ++side) {

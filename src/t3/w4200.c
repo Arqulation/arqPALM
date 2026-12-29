@@ -518,7 +518,7 @@ static void slotWrite(struct T3* t3, uint32_t at, uint32_t value) {
 // The picture is read from its first line to its last, of a count of lines that is a little more
 static bool inBlank(struct W4200* g) {
 	uint32_t const lines = (*reg(g, SCREEN_SIZE) >> 16 & 0x3ff) + 1;
-	return g->beam * (uint64_t) lines / T3_FRAME < (*reg(g, SCREEN_TOP) & 0x3ff);
+	return g->beam * lines / T3_FRAME < (*reg(g, SCREEN_TOP) & 0x3ff);
 }
 
 // Its interrupts pull a pin of the MX1 low until they are put out, by writing them back. Only the one for the start of the blank
