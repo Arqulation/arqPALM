@@ -265,7 +265,7 @@ static bool copy(unsigned index, char* to, size_t length, bool label) {
 static bool getPath(unsigned index, char* path, size_t length) { return copy(index, path, length, false); }
 static bool getLabel(unsigned index, char* label, size_t length) { return copy(index, label, length, true); }
 
-void cardsOpen(retro_environment_t environment, retro_log_printf_t log, struct PalmDisk (*swap)(struct PalmDisk), const char* first) {
+void cardsOpen(retro_environment_t environment, retro_log_printf_t log, struct PalmDisk (*swap)(struct PalmDisk), const struct PalmDisk* slot, const char* first) {
 	static struct retro_disk_control_ext_callback ext = { setEject, getEject, getIndex, setIndex, getCount, replace, add, setInitial, getPath, getLabel };
 	static struct retro_disk_control_callback basic = { setEject, getEject, getIndex, setIndex, getCount, replace, add };
 	environ_cb = environment;
@@ -278,13 +278,11 @@ void cardsOpen(retro_environment_t environment, retro_log_printf_t log, struct P
 	own = first != NULL;
 	ownWritten = NULL;
 	if (own) {
-		// (Out and in again, to know which it is)
 		snprintf(cards[0].path, sizeof(cards[0].path), "%s", first);
-		cards[0].disk = swap((struct PalmDisk) { 0 });
-		cards[0].base = cards[0].disk.base;
-		ownWritten = cards[0].disk.written;
+		cards[0].base = slot->base;
+		ownWritten = slot->written;
 		count = 1;
-		putIn(0);
+		in = 0;   // (left alone: the system may be reading it)
 	}
 	unsigned version = 0;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version) && version >= 1) {

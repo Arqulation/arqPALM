@@ -744,7 +744,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		palmInsert(&palm, true);
 	}
 	if (t3 || palmHasSlot(&palm)) {
-		cardsOpen(environ_cb, logger, swapCard, files.card && game ? game->path ? game->path : "Card" : NULL);
+		cardsOpen(environ_cb, logger, swapCard, t3 ? &t3->card : &palm.card, files.card && game ? game->path ? game->path : "Card" : NULL);
 	}
 	memset(t3Heard, 0, sizeof(t3Heard));
 	stylus = (struct Stylus) { pictureWidth() * 128, (t3 && t3->zodiac ? pictureHeight() : pictureWidth()) * 128, 0 };

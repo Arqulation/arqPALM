@@ -14,8 +14,8 @@
 #include "palm/disk.h"
 
 // Offers disk control. swap puts a card in the slot, or with an empty one takes it out, and gives back what was in it. When
-// the game is a card, which is in the slot by now, first is its path.
-void cardsOpen(retro_environment_t environment, retro_log_printf_t log, struct PalmDisk (*swap)(struct PalmDisk), const char* first);
+// the game is a card, which is in the slot by now, first is its path and slot what is in.
+void cardsOpen(retro_environment_t environment, retro_log_printf_t log, struct PalmDisk (*swap)(struct PalmDisk), const struct PalmDisk* slot, const char* first);
 // Keeps what was written to those added, and closes all but the one in the slot
 void cardsClose(void);
 // Every frame, before it runs

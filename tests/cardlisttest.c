@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
 	}
 	folder = argv[1];
 	// No card at first; one is put in, and seen after a while with the slot empty
-	cardsOpen(environment, logLine, swap, NULL);
+	cardsOpen(environment, logLine, swap, &slot, NULL);
 	check(!cardsWritten() && !disc.get_num_images(), "no card at first");
 	check(add(image('a')), "a card taken");
 	uint32_t const a = cardsComing().base;
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
 	check(f && fread(own, 1, sizeof(own), f) == sizeof(own), "its own image");
 	fclose(f);
 	check(palmDiskOpen(&slot, own, sizeof(own)), "its own card");
-	cardsOpen(environment, logLine, swap, "/games/c.bin");
+	cardsOpen(environment, logLine, swap, &slot, "/games/c.bin");
 	struct PalmWritten* const written = cardsWritten();
 	put(5, 3);
 	check(written && written->count == 1 && disc.get_num_images() == 1 && slot.blocks, "it is in from the start");
