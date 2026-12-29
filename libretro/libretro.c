@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "cards.h"
 #include "files.h"
 #include "options.h"
 #include "stickdpad.h"
@@ -32,6 +33,7 @@ static char keepPath[4096];          // where its memory is kept; empty: nowhere
 static bool keepFailed;
 static bool greyTold;
 static void writeKeep(void);
+static struct PalmKept keptNow(void);
 
 // --- The options
 
@@ -371,12 +373,13 @@ void retro_run(void) {
 		}
 	}
 	readInput();
+	cardsFrame();
 	if (t3) {
 		static int16_t pairs[T3_PAIRS * 2];
 		t3Run(t3, T3_FRAME);
 		t3Sound(t3, t3Heard, pairs);
 		if (keepPath[0]) {
-			struct PalmKept const kept = t3Kept(t3);
+			struct PalmKept const kept = keptNow();
 			if (palmKeepStep(&keep, &kept)) {
 				writeKeep();
 			}
@@ -391,7 +394,7 @@ void retro_run(void) {
 		arqLoadError(environ_cb, logger, "arqPALM", "this program draws on a grey Palm's screen: if its picture is missing here, choose the Palm Vx under Machine");
 	}
 	if (keepPath[0]) {
-		struct PalmKept const kept = palmKept(&palm);
+		struct PalmKept const kept = keptNow();
 		if (palmKeepStep(&keep, &kept)) {
 			writeKeep();
 		}
@@ -586,9 +589,16 @@ static void setKeepPath(const char* game) {
 	}
 }
 
+// (With what was written to the game's own card, whichever is in the slot)
+static struct PalmKept keptNow(void) {
+	struct PalmKept kept = t3 ? t3Kept(t3) : palmKept(&palm);
+	kept.written = (uint8_t*) cardsWritten();
+	return kept;
+}
+
 static void writeKeep(void) {
 	size_t size = 0;
-	struct PalmKept const kept = t3 ? t3Kept(t3) : palmKept(&palm);
+	struct PalmKept const kept = keptNow();
 	uint8_t* const data = keepPath[0] ? palmKeepFile(&keep, &kept, (uint64_t) time(NULL), &size) : NULL;
 	if (!data) {
 		return;
@@ -655,6 +665,8 @@ static void giveUp(void) {
 	t3Destroy(t3);
 	t3 = NULL;
 }
+
+static struct PalmDisk swapCard(struct PalmDisk card) { return t3 ? t3Insert(t3, card) : palmSwapCard(&palm, card); }
 
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -731,6 +743,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (!t3) {
 		palmInsert(&palm, true);
 	}
+	if (t3 || palmHasSlot(&palm)) {
+		cardsOpen(environ_cb, logger, swapCard, files.card && game ? game->path ? game->path : "Card" : NULL);
+	}
 	memset(t3Heard, 0, sizeof(t3Heard));
 	stylus = (struct Stylus) { pictureWidth() * 128, (t3 && t3->zodiac ? pictureHeight() : pictureWidth()) * 128, 0 };
 	loaded = true;
@@ -751,12 +766,13 @@ void retro_unload_game(void) {
 			} else {
 				palmLeave(&palm);
 			}
-			struct PalmKept const kept = t3 ? t3Kept(t3) : palmKept(&palm);
+			struct PalmKept const kept = keptNow();
 			if (palmKeepAll(&keep, &kept)) {
 				writeKeep();
 			}
 		}
 		palmKeepFree(&keep);
+		cardsClose();
 		giveUp();
 	}
 	loaded = false;
@@ -777,7 +793,7 @@ void retro_reset(void) {
 }
 
 static size_t machineStateSize(void) { return t3 ? t3StateSize(t3) + sizeof(t3Heard) : palmStateSize(&palm); }
-size_t retro_serialize_size(void) { return loaded ? machineStateSize() + sizeof(stylus) : 0; }
+size_t retro_serialize_size(void) { return loaded ? machineStateSize() + sizeof(stylus) + sizeof(struct CardsComing) : 0; }
 
 bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < retro_serialize_size()) {
@@ -798,18 +814,38 @@ bool retro_serialize(void* data, size_t size) {
 	} else {
 		palmSaveState(&palm, data);
 	}
+	struct CardsComing const coming = cardsComing();
 	memcpy((uint8_t*) data + machineStateSize(), &stylus, sizeof(stylus));
+	memcpy((uint8_t*) data + machineStateSize() + sizeof(stylus), &coming, sizeof(coming));
 	return true;
 }
 
 bool retro_unserialize(const void* data, size_t size) {
-	if (!loaded || size < retro_serialize_size() || !(t3 ? t3LoadState(t3, data, t3StateSize(t3)) : palmLoadState(&palm, data, palmStateSize(&palm)))) {
+	if (!loaded) {
 		return false;
 	}
-	if (t3) {
-		memcpy(t3Heard, (const uint8_t*) data + t3StateSize(t3), sizeof(t3Heard));
+	// States from before a card could be put in at any time have nothing of one that is coming, and are shorter still when
+	// none was in
+	size_t const heard = t3 ? sizeof(t3Heard) : 0, whole = machineStateSize() - heard;
+	bool const slot = t3 || palmHasSlot(&palm);
+	struct CardsComing coming = { 0, 0 };
+	size_t machine = whole;
+	if (size >= retro_serialize_size()) {
+		memcpy(&coming, (const uint8_t*) data + whole + heard + sizeof(stylus), sizeof(coming));
+	} else if (slot && size == whole - DISK_KEPT + heard + sizeof(stylus)) {
+		machine -= DISK_KEPT;
+	} else if (size != whole + heard + sizeof(stylus)) {
+		return false;
 	}
-	memcpy(&stylus, (const uint8_t*) data + machineStateSize(), sizeof(stylus));
+	if (slot && !cardsReturn(t3 ? t3StateCard(t3, data, machine) : palmStateCard(&palm, data, machine), coming)) {
+		arqLoadError(environ_cb, logger, "arqPALM", "that state was made with another memory card in: load it as a new disc first");
+		return false;
+	}
+	if (!(t3 ? t3LoadState(t3, data, machine) : palmLoadState(&palm, data, machine))) {
+		return false;
+	}
+	memcpy(t3Heard, (const uint8_t*) data + machine, heard);
+	memcpy(&stylus, (const uint8_t*) data + machine + heard, sizeof(stylus));
 	stylus.x = within(stylus.x, pictureWidth() * 256);
 	stylus.y = within(stylus.y, (t3 ? T3_HEIGHT : PALM_HEIGHT + PALM_SILK) * 256);
 	stylus.shown = within(stylus.shown, SHOWN_FRAMES + 1);

@@ -274,7 +274,9 @@ void t3SaveState(const struct T3*, uint8_t* out);
 // state is put back as quickly. The memory of the T3 may be changed only by it running, or t3ForgetPlaces called
 void t3SaveQuick(struct T3*, uint8_t* out);
 void t3ForgetPlaces(struct T3*);
+// (false for another card's: the one in it, by its base, is to be in, or none)
 bool t3LoadState(struct T3*, const uint8_t* in, size_t size);
+uint32_t t3StateCard(const struct T3*, const uint8_t* in, size_t size);
 
 // install.c: a game's databases put in, and it started; how many things were refused, -1 when no program asked for an event
 struct PalmFiles;

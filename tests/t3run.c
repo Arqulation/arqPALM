@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
 	int const flip = getenv("FLIP") ? atoi(getenv("FLIP")) : 0;
 	// LOAD=file starts from a state, SAVE=file keeps one at the end (its empty parts take no room on the disk)
 	uint8_t* const state = malloc(t3StateSize(t3));
-	if (getenv("LOAD") && (!(f = fopen(getenv("LOAD"), "rb")) || !state || fread(state, 1, t3StateSize(t3), f) != t3StateSize(t3) || !t3LoadState(t3, state, t3StateSize(t3)))) {
+	if (getenv("LOAD") && (!(f = fopen(getenv("LOAD"), "rb")) || !state || !t3LoadState(t3, state, fread(state, 1, t3StateSize(t3), f)))) {
 		fprintf(stderr, "no state\n");
 		return 1;
 	}

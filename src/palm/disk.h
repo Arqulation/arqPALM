@@ -54,11 +54,11 @@ bool palmDiskErase(struct PalmDisk* disk, uint32_t from, uint32_t to);
 void palmDiskTake(struct PalmDisk* disk, uint32_t address, enum PalmTaking taking);
 void palmDiskStop(struct PalmDisk* disk);
 
-// What a state has of it: always the same size for a card. A quick one leaves out what isn't used
-size_t palmDiskStateSize(const struct PalmDisk* disk);
+// What a state has of it: DISK_KEPT bytes, with a card in or not, as one may be put in at any time. A quick one leaves out
+// what isn't used
 void palmDiskSave(const struct PalmDisk* disk, uint8_t* out, bool quick);
-// Whether such a part is of this card
-bool palmDiskFits(const struct PalmDisk* disk, const uint8_t* in);
+// Which card such a part is of, by its base; 0 for none
+uint32_t palmDiskOf(const uint8_t* in);
 void palmDiskLoad(struct PalmDisk* disk, const uint8_t* in);
 // written was filled from a file. It is emptied when that was over another image
 void palmDiskKept(struct PalmDisk* disk);

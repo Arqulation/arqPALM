@@ -127,6 +127,8 @@ int palmRomFind(const uint8_t* data, size_t size);
 // Whether the machine has a slot for a memory card; and the one in palm->card put into it, or taken out
 bool palmHasSlot(const struct Palm* palm);
 void palmInsert(struct Palm* palm, bool in);
+// Another in its place, or with an empty one none: what was in it is the caller's again
+struct PalmDisk palmSwapCard(struct Palm* palm, struct PalmDisk card);
 bool palmSetRom(struct Palm* palm, const uint8_t* data, size_t size);
 // Its memory cleared and everything reset
 void palmPower(struct Palm* palm);
@@ -148,7 +150,9 @@ void palmSaveState(const struct Palm* palm, uint8_t* out);
 // The same, for running ahead: into a place that has one of these before, only the memory changed since is copied, and as it
 // is loaded only what changed after it. The state is a whole one, but for a number in it that others have as 0.
 void palmSaveQuick(struct Palm* palm, uint8_t* out);
+// (false for another card's: the one in it, by its base, is to be in, or none)
 bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size);
+uint32_t palmStateCard(const struct Palm* palm, const uint8_t* in, size_t size);
 // The memory was changed by other than the machine
 void palmForgetPlaces(struct Palm* palm);
 

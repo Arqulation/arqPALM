@@ -476,6 +476,11 @@ int main(int argc, char** argv) {
 	if (getenv("CORETEST_DISK")) {
 		sscanf(getenv("CORETEST_DISK"), "%u:%u", &diskAt, &diskIndex);
 	}
+	// CORETEST_DISCS="frame:file;frame:-;frame:#n;...": between two frames that file added and put in, as a frontend does it; the
+	// one that is in taken out; or the nth put in, from 0
+	const char* discs = getenv("CORETEST_DISCS");
+	// CORETEST_LOAD="frame:file": a state from a file loaded then
+	const char* const load = getenv("CORETEST_LOAD");
 	int const ahead = getenv("CORETEST_AHEAD") ? atoi(getenv("CORETEST_AHEAD")) : 0;
 	size_t const aheadSize = ahead ? p_retro_serialize_size() : 0;
 	void* const aheadState = ahead ? malloc(aheadSize) : NULL;
@@ -485,6 +490,38 @@ int main(int argc, char** argv) {
 			disk.set_image_index(diskIndex);
 		} else if (diskAt && disk.set_eject_state && frame == diskAt + 60) {
 			disk.set_eject_state(false);
+		}
+		while (discs && *discs && disk.set_eject_state && frame == (unsigned) atoi(discs)) {
+			char what[1024] = "";
+			sscanf(discs, "%*u:%1023[^;]", what);
+			discs += strcspn(discs, ";");
+			discs += *discs == ';';
+			disk.set_eject_state(true);
+			bool good = true;
+			if (*what == '#') {
+				disk.set_image_index((unsigned) atoi(what + 1));
+			} else if (*what != '-') {
+				struct retro_game_info const info = { what, NULL, 0, NULL };
+				good = disk.add_image_index() && disk.replace_image_index(disk.get_num_images() - 1, &info);
+				if (good) {
+					disk.set_image_index(disk.get_num_images() - 1);
+				}
+			}
+			if (*what != '-') {
+				disk.set_eject_state(false);
+			}
+			printf("disc at %u: %s %s, %u of them, number %u, %s\n", frame, what, good ? "taken" : "REFUSED", disk.get_num_images(), disk.get_image_index(), disk.get_eject_state() ? "out" : "in");
+		}
+		if (load && frame == (unsigned) atoi(load)) {
+			FILE* const old = fopen(strchr(load, ':') + 1, "rb");
+			size_t const most = p_retro_serialize_size();
+			void* const from = malloc(most);
+			size_t const got = old ? fread(from, 1, most, old) : 0;
+			printf("state of %zu bytes (now %zu) %s\n", got, most, p_retro_unserialize(from, got) ? "loaded" : "REFUSED");
+			free(from);
+			if (old) {
+				fclose(old);
+			}
 		}
 		cheatsAt(frame);
 		p_retro_run();

@@ -151,11 +151,11 @@ int main(void) {
 	check(command(17, 32 * 512) == 0x00 && block(got, 512) && !memcmp(got, mine[2], 512), "and no more than that");
 	// Its state, a quick one too, over another
 	static uint8_t whole[DISK_KEPT], again[DISK_KEPT];
-	check(palmDiskStateSize(&disk) == DISK_KEPT && disk.written->count == 4, "its state's size");
+	check(disk.written->count == 4, "its state's size");
 	palmDiskSave(&disk, whole, false);
 	palmDiskSave(&disk, again, true);
 	check(command(24, 40 * 512) == 0x00 && give(0xfe, mine[1]) == 0xe5 && settled() && disk.written->count == 5, "another");
-	check(palmDiskFits(&disk, again), "of this card");
+	check(palmDiskOf(again) == disk.base, "of this card");
 	palmDiskLoad(&disk, again);
 	palmDiskSave(&disk, again, false);
 	check(!memcmp(whole, again, DISK_KEPT), "a state put back");

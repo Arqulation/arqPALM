@@ -15,4 +15,6 @@ static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
 
 const struct AppHooks appHooks = {
 	.cheevosConsole = cheevosConsole,
+	.disc = "Memory Card",
+	.discMenu = "Memory Cards",
 };

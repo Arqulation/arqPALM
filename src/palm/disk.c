@@ -38,7 +38,8 @@ bool palmDiskOpen(struct PalmDisk* disk, const uint8_t* image, size_t size) {
 	disk->image = image;
 	disk->size = size;
 	disk->blocks = blocks;
-	disk->base = disk->written->base = contents(image, size);
+	uint32_t const base = contents(image, size);
+	disk->base = disk->written->base = base ? base : 1;   // (0 is no card)
 	return true;
 }
 
@@ -105,13 +106,12 @@ void palmDiskStop(struct PalmDisk* disk) {
 	}
 }
 
-size_t palmDiskStateSize(const struct PalmDisk* disk) { return disk->blocks ? sizeof(*disk->written) : 0; }
-
 enum { FIXED = DISK_HEAD + DISK_BLOCK };
 
 void palmDiskSave(const struct PalmDisk* disk, uint8_t* out, bool quick) {
 	const struct PalmWritten* const w = disk->written;
 	if (!disk->blocks) {
+		memset(out, 0, quick ? FIXED : DISK_KEPT);
 		return;
 	}
 	if (!quick) {
@@ -123,10 +123,10 @@ void palmDiskSave(const struct PalmDisk* disk, uint8_t* out, bool quick) {
 	memcpy(out + offsetof(struct PalmWritten, data), w->data, (size_t) w->count * DISK_BLOCK);
 }
 
-bool palmDiskFits(const struct PalmDisk* disk, const uint8_t* in) {
+uint32_t palmDiskOf(const uint8_t* in) {
 	uint32_t base;
 	memcpy(&base, in, sizeof(base));
-	return !disk->blocks || base == disk->base;
+	return base;
 }
 
 static void forget(struct PalmDisk* disk) {

@@ -341,6 +341,14 @@ void palmInsert(struct Palm* palm, bool in) {
 	dbPins(&palm->m.db, &palm->board);
 }
 
+struct PalmDisk palmSwapCard(struct Palm* palm, struct PalmDisk card) {
+	struct PalmDisk const before = palm->card;
+	palmInsert(palm, false);
+	palm->card = card;
+	palmInsert(palm, true);
+	return before;
+}
+
 static uint16_t cardExchange(void* context, uint16_t out, unsigned bits) {
 	struct Palm* const palm = context;
 	if (!cardPowered(palm) || (dbOutputs(&palm->m.db, DB_PORT_J) & CARD_SELECT)) {
@@ -479,7 +487,11 @@ static size_t memorySize(const struct Palm* palm) { return palmModels[palm->mode
 static size_t memoryAt(const struct Palm* palm) { return HEADER + sizeof(palm->m) + palmCpuStateSize(); }
 static size_t diskAt(const struct Palm* palm) { return memoryAt(palm) + memorySize(palm); }
 
-size_t palmStateSize(const struct Palm* palm) { return memoryAt(palm) + memorySize(palm) + palmDiskStateSize(&palm->card) + TAIL; }
+size_t palmStateSize(const struct Palm* palm) { return memoryAt(palm) + memorySize(palm) + (palmHasSlot(palm) ? DISK_KEPT : 0) + TAIL; }
+
+// One from before a card could be put in at any time has nothing of it when none was in
+static bool hasDisk(const struct Palm* palm, size_t size) { return palmHasSlot(palm) && size >= palmStateSize(palm); }
+uint32_t palmStateCard(const struct Palm* palm, const uint8_t* in, size_t size) { return hasDisk(palm, size) ? palmDiskOf(in + diskAt(palm)) : 0; }
 
 static void saveChips(const struct Palm* palm, uint8_t* out, uint32_t mark) {
 	uint32_t const header[4] = { STATE_MAGIC, STATE_VERSION, palm->model | (uint32_t) palm->version << 8, mark };
@@ -492,7 +504,9 @@ static void saveChips(const struct Palm* palm, uint8_t* out, uint32_t mark) {
 void palmSaveState(const struct Palm* palm, uint8_t* out) {
 	saveChips(palm, out, 0);
 	memcpy(out + memoryAt(palm), palm->ram, memorySize(palm));
-	palmDiskSave(&palm->card, out + diskAt(palm), false);
+	if (palmHasSlot(palm)) {
+		palmDiskSave(&palm->card, out + diskAt(palm), false);
+	}
 }
 
 void palmForgetPlaces(struct Palm* palm) { memset(palm->places, 0, sizeof(palm->places)); }
@@ -531,16 +545,18 @@ void palmSaveQuick(struct Palm* palm, uint8_t* out) {
 		}
 	}
 	memcpy(memory + ramSize, palm->ram + ramSize, memorySize(palm) - ramSize);
-	palmDiskSave(&palm->card, out + diskAt(palm), true);
+	if (palmHasSlot(palm)) {
+		palmDiskSave(&palm->card, out + diskAt(palm), true);
+	}
 	palm->marks = palm->marks + 1 ? palm->marks + 1 : 1;
 	palm->places[place].at = out;
 	palm->places[place].mark = palm->marks;
 	saveChips(palm, out, palm->marks);
 }
 
-static void loadMemory(struct Palm* palm, const uint8_t* in) {
+static void loadMemory(struct Palm* palm, const uint8_t* in, bool ours) {
 	uint32_t const ramSize = palmModels[palm->model].ramSize, page = 1u << PALM_TOUCH;
-	int const place = placeOf(palm, in);
+	int const place = ours ? placeOf(palm, in) : -1;   // (a shorter one has no mark at its end)
 	const uint8_t* const memory = in + memoryAt(palm);
 	if (place < 0) {
 		memcpy(palm->ram, memory, memorySize(palm));
@@ -560,11 +576,11 @@ static void loadMemory(struct Palm* palm, const uint8_t* in) {
 bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 	uint32_t header[4];
 	const uint8_t* const whole = in;
-	if (size < palmStateSize(palm)) {
+	if (size < palmStateSize(palm) && (!palmHasSlot(palm) || size < palmStateSize(palm) - DISK_KEPT)) {
 		return false;
 	}
 	memcpy(header, in, HEADER);
-	if (header[0] != STATE_MAGIC || header[1] != STATE_VERSION || header[2] != (palm->model | (uint32_t) palm->version << 8) || (palm->card.blocks && !palmDiskFits(&palm->card, in + diskAt(palm)))) {
+	if (header[0] != STATE_MAGIC || header[1] != STATE_VERSION || header[2] != (palm->model | (uint32_t) palm->version << 8) || palmStateCard(palm, in, size) != palm->card.base) {
 		return false;
 	}
 	in += HEADER;
@@ -582,7 +598,9 @@ bool palmLoadState(struct Palm* palm, const uint8_t* in, size_t size) {
 	dbLoaded(&m->db);
 	mapped(palm);
 	palmCpuStateLoad(in);
-	loadMemory(palm, whole);
-	palmDiskLoad(&palm->card, whole + diskAt(palm));
+	loadMemory(palm, whole, size >= palmStateSize(palm));
+	if (hasDisk(palm, size)) {
+		palmDiskLoad(&palm->card, whole + diskAt(palm));
+	}
 	return true;
 }

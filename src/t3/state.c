@@ -8,7 +8,7 @@
 
 #include <string.h>
 
-// States: a header with a mark, everything that changes field by field (no host pointers), the RAM, the mark again, and what was written to the card if one is in
+// States: a header with a mark, everything that changes field by field (no host pointers), the RAM, the mark again, and what was written to the card (one from before a card could be put in at any time ends there when none was in)
 
 enum { PAGE = 4096, PAGES = T3_RAM_SIZE / PAGE };
 
@@ -19,7 +19,9 @@ enum { STATE_REST = sizeof(struct T3Cpu) + sizeof(struct T3Control) + sizeof(str
 static size_t memoryAt(const struct T3* t3) { return sizeof(struct Header) + STATE_REST + (t3->zodiac ? ZODIAC_REST : 0); }
 
 static size_t diskAt(const struct T3* t3) { return memoryAt(t3) + T3_RAM_SIZE + 4; }
-size_t t3StateSize(const struct T3* t3) { return diskAt(t3) + palmDiskStateSize(&t3->card); }
+size_t t3StateSize(const struct T3* t3) { return diskAt(t3) + DISK_KEPT; }
+
+uint32_t t3StateCard(const struct T3* t3, const uint8_t* in, size_t size) { return size == t3StateSize(t3) ? palmDiskOf(in + diskAt(t3)) : 0; }
 
 static void part(uint8_t** at, void* it, size_t size, bool save) {
 	if (save) {
@@ -115,7 +117,7 @@ static void loadPage(struct T3* t3, size_t n, const uint8_t* from) {
 }
 
 bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
-	if (size != t3StateSize(t3) || memcmp(in, stateNames[t3->zodiac], 8) || (t3->card.blocks && !palmDiskFits(&t3->card, in + diskAt(t3)))) {
+	if ((size != t3StateSize(t3) && size != diskAt(t3)) || memcmp(in, stateNames[t3->zodiac], 8) || t3StateCard(t3, in, size) != t3->card.base) {
 		return false;
 	}
 	int const place = placeOf(t3, in);
@@ -133,7 +135,9 @@ bool t3LoadState(struct T3* t3, const uint8_t* in, size_t size) {
 	}
 	parts(t3, (uint8_t*) in + sizeof(struct Header), false);
 	t3SlotLoaded(t3);
-	palmDiskLoad(&t3->card, in + diskAt(t3));
+	if (size > diskAt(t3)) {
+		palmDiskLoad(&t3->card, in + diskAt(t3));
+	}
 	t3ForgetPages(t3);
 	return true;
 }

@@ -22,8 +22,13 @@ The m515, which the Machine option starts with, runs nearly everything. A game's
 look wrong on it: take the colour edition, or a grey machine such as the Vx.
 
 A game collection sold on a memory card is an image of the whole card (`.bin` or `.img`, or in a `.zip`). It goes into
-the slot of the Tungsten T3, m515, m505 or m130, and the launcher shows its programs. What is written to the card
+the slot of the Tungsten T3, Zodiac, m515, m505 or m130, and the launcher shows its programs. What is written to the card
 is kept with the Palm's memory, up to about 4 MB of it, and the image itself is never changed.
+
+A card can also be put in while one of these machines runs, with a game or without: Load New Disc in RetroArch's Disk
+Control, or Memory Cards in the app's menu. The same menu takes it out and changes it for another. Wait about a second for
+the system to notice. What is written to a card put in like this is kept in the save folder as a `.card` file of its own,
+and is there again whichever game it is put in with. A save state needs the card it was made with to be in the list.
 
 A Palm's memory is its disk, and a battery keeps it. Here it is a file in the save folder, named after the game and the
 machine (`Name.m515.ram`): scores, settings, registrations and what was written to a
@@ -68,7 +73,7 @@ fewer, so a few older games that ask for four greys stop with a message, as they
 signature in every program that uses its own features, and refuses one without; the option Run Unsigned Zodiac Programs lets
 those run too.
 
-Its second card slot works, with a card that is in from the start. Many of its own games keep their data on
+A card goes into its second slot. Many of its own games keep their data on
 a card: when such a game's archive, or the "(Data)" one beside it, has files besides the program, arqPALM makes a card with them.
 
 The other machines' ROMs are known by the names MAME has them under; when one is missing, the message names it. The

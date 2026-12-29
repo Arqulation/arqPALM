@@ -59,7 +59,7 @@ target_link_libraries(t3run arq_palm ZLIB::ZLIB)
 
 # The libretro core, with Arqulators' libretro pieces (core options, files) and RetroArch's archive reading
 # for games in a .zip or .7z
-add_library(arq_palm_libretro SHARED libretro/libretro.c)
+add_library(arq_palm_libretro SHARED libretro/libretro.c libretro/cards.c)
 if(ANDROID)
 	set_target_properties(arq_palm_libretro PROPERTIES OUTPUT_NAME arq_palm_libretro_android)
 endif()
@@ -71,7 +71,7 @@ target_link_options(arq_palm_libretro PRIVATE -Wl,--version-script=${ARQULATORS_
 option(ARQ_PALM_APP "Build arq_palm, the standalone SDL2 app" OFF)
 if(ARQ_PALM_APP)
 	arqulators_app(arq_palm-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		SOURCES libretro/libretro.c libretro/cards.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_palm arqulators-libretro)
 endif()
 
@@ -88,3 +88,7 @@ add_test(NAME chip COMMAND chiptest)
 add_executable(cardtest tests/cardtest.c)
 target_link_libraries(cardtest arq_palm)
 add_test(NAME card COMMAND cardtest)
+add_executable(cardlisttest tests/cardlisttest.c libretro/cards.c)
+target_include_directories(cardlisttest PRIVATE libretro)
+target_link_libraries(cardlisttest arq_palm arqulators-libretro)
+add_test(NAME cardlist COMMAND cardlisttest ${CMAKE_CURRENT_BINARY_DIR})
