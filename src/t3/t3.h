@@ -314,7 +314,9 @@ uint16_t t3CodecWord(struct T3Codec*, uint16_t word);
 void t3CodecPen(struct T3Codec*, bool down, uint16_t x, uint16_t y);
 
 // slot.c
-enum { T3_PIN_SLOT = 8 };   // (low when it has something to say)
+enum { T3_PIN_CARD = 2 /* low with a card in */, T3_PIN_SLOT = 8 /* low when the slot's chip has something to say */ };
+// Puts a card in the slot, or with an empty one takes it out: what was in it is the caller's again
+struct PalmDisk t3Insert(struct T3*, struct PalmDisk card);
 void t3SlotReset(struct T3*);
 void t3SlotLoaded(struct T3*);
 uint16_t t3SlotRead(struct T3*, uint32_t at);

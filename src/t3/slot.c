@@ -41,6 +41,14 @@ void t3SlotReset(struct T3* t3) {
 	cardReset(t3);
 }
 
+struct PalmDisk t3Insert(struct T3* t3, struct PalmDisk card) {
+	struct PalmDisk const before = t3->card;
+	cardReset(t3);
+	t3->card = card;
+	cardReset(t3);
+	return before;
+}
+
 void t3SlotLoaded(struct T3* t3) {
 	struct T3Slot* const s = &t3->slot;
 	unsigned char flags[2];

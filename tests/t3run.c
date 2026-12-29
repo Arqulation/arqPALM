@@ -136,6 +136,7 @@ int main(int argc, char** argv) {
 	t3->cardFirst = getenv("SLOT1") != NULL;
 	// CARD=file is the image of a memory card, in a zip or not
 	static struct PalmFiles inserted;
+	struct PalmDisk held = { 0 };
 	if (getenv("CARD") && (f = fopen(getenv("CARD"), "rb"))) {
 		fseek(f, 0, SEEK_END);
 		size_t const cardSize = (size_t) ftell(f);
@@ -147,6 +148,9 @@ int main(int argc, char** argv) {
 		free(card);
 		fclose(f);
 		printf("card: %zu bytes\n", t3->card.size);
+		if (getenv("CARDOFF")) {   // (it waits for a +i)
+			held = t3Insert(t3, held);
+		}
 	}
 	FILE* const sound = getenv("SOUND") ? fopen(getenv("SOUND"), "wb") : NULL;
 	// GAME=file puts its programs in and starts it
@@ -195,7 +199,7 @@ int main(int argc, char** argv) {
 	uint64_t run = 0;
 	double all = 0, second = 0, longest = 0;
 	for (int i = 0; i < frames; ++i) {
-		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, the power button (o), the reset button (r), or a picture saved (+s)
+		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, the power button (o), the reset button (r), the card in or out (i), or a picture saved (+s)
 		// FLIP=1 mirrors the pen left to right, 2 top to bottom
 		while (input && *input && atoi(input) <= i) {
 			const char* const what = input + strspn(input, "0123456789");
@@ -206,6 +210,11 @@ int main(int argc, char** argv) {
 				char name[256];
 				snprintf(name, sizeof(name), "%.200s-%d.ppm", argc > 3 ? argv[3] : "shot", i);
 				save(t3, name);
+			} else if (what[1] == 'i') {   // the card in or out
+				if (down == !t3->card.blocks) {
+					held = t3Insert(t3, held);
+				}
+				printf("card %s at %d: pins let %x events %x let %x\n", t3->card.blocks ? "in" : "out", i, t3->slot.pinLets, t3->slot.events, t3->slot.lets);
 			} else if (what[1] == 'r') {
 				t3Button(t3);
 			} else if (what[1] == 'o') {

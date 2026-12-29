@@ -129,6 +129,9 @@ void t3ChipRun(struct T3* t3, uint32_t ticks) {
 		return;
 	}
 	struct T3Chip* const c = &t3->chip;
+	if (!(c->pinIn[0] >> T3_PIN_CARD & 1) != !!t3->card.blocks) {
+		t3Pin(t3, T3_PIN_CARD, !t3->card.blocks);
+	}
 	if (c->wire.leaving && --c->wire.leaving == 0) {
 		c->wire.status &= ~5u;
 	}
