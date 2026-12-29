@@ -64,6 +64,11 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] Save states quick enough for run-ahead: of the 64 MB only the pages written since are copied
 - [x] The recompiler for 32-bit ARM
 - [ ] Its speed measured on every handheld
+- [x] The library's games that stop, stay blank or lose their picture on it: 20 of 234, each looked into, and none found to be
+      the emulator's doing. Most of them run on the m515. Nine write into the ROM, where the serial number is; four write to
+      the first Palms' screen registers; two ask for a drawing call this system lacks; one takes a new bitmap's pixels to
+      follow its header; one looks for a colour in an 8-bit picture that is a 16-bit one here; two write 160-dot rows straight
+      to the 320-dot screen; one writes black-and-white dots straight to it, and needs a grey Palm
 - [x] The Zodiac to its launcher: the MX1's units, and the graphics chip, whose commands were worked out from what its driver sends
 - [x] The Zodiac in the core: games, saves, states, the stick and the buttons, and the recompilers
 - [x] The Zodiac's second card slot, and a card made from the files that come with a game
