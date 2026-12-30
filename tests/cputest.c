@@ -104,7 +104,7 @@ static bool same(struct T3* const* t3, int program, int stretch, bool say) {
 	for (int w = 1; w < WAYS; ++w) {
 		const struct T3Cpu* const a = &t3[0]->cpu;
 		const struct T3Cpu* const b = &t3[w]->cpu;
-		if (memcmp(a->r, b->r, sizeof(a->r)) || a->cpsr != b->cpsr || a->spsr != b->spsr || a->mode != b->mode || a->irqMasked != b->irqMasked || memcmp(a->prefetch, b->prefetch, sizeof(a->prefetch)) || t3[0]->instructions != t3[w]->instructions) {
+		if (memcmp(a->r, b->r, sizeof(a->r)) || memcmp(&t3[0]->cp, &t3[w]->cp, sizeof(t3[0]->cp)) || a->cpsr != b->cpsr || a->spsr != b->spsr || a->mode != b->mode || a->irqMasked != b->irqMasked || memcmp(a->prefetch, b->prefetch, sizeof(a->prefetch)) || t3[0]->instructions != t3[w]->instructions) {
 			if (!say) {
 				return false;
 			}
@@ -113,6 +113,7 @@ static bool same(struct T3* const* t3, int program, int stretch, bool say) {
 			for (int i = 0; i < 16; ++i) {
 				printf("r%-2d %08x %08x %08x%s\n", i, (unsigned) a->r[i], (unsigned) t3[1]->cpu.r[i], (unsigned) c->r[i], a->r[i] != b->r[i] ? " *" : "");
 			}
+			printf("fault status %08x %08x %08x, address %08x %08x %08x\n", (unsigned) t3[0]->cp.faultStatus, (unsigned) t3[1]->cp.faultStatus, (unsigned) t3[2]->cp.faultStatus, (unsigned) t3[0]->cp.faultAddress, (unsigned) t3[1]->cp.faultAddress, (unsigned) t3[2]->cp.faultAddress);
 			printf("cpsr %08x %08x %08x\n", (unsigned) a->cpsr, (unsigned) t3[1]->cpu.cpsr, (unsigned) c->cpsr);
 			return false;
 		}

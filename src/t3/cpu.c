@@ -588,8 +588,10 @@ static void step(struct T3* t3, uint32_t* before) {
 			t3_stepRefetch(t3);
 			return;
 		}
-		if (!t3Translate(t3, address, false, privileged(t3), &physical, &status) || !t3Memory(t3, physical, false)) {
-			t3->cp.faultStatus = status;
+		bool const there = t3Translate(t3, address, false, privileged(t3), &physical, &status);
+		if (!there || !t3Memory(t3, physical, false)) {
+			// Nothing answers there: the XScale's manual has 0b10110 for it, whose highest bit is the register's tenth
+			t3->cp.faultStatus = !there ? status : t3->zodiac ? 8 : 0x406;
 			if (t3->log) {
 				t3->log(t3, "no code", address, cpu->r[14]);
 			}
