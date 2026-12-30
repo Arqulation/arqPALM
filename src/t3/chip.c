@@ -757,6 +757,22 @@ void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
 	writeUnit(t3, physical & ~3u, value << (physical & 3) * 8);
 }
 
+bool t3ChipPins(struct T3* t3, uint32_t physical, uint32_t value) {
+	t3ChipCatchUp(t3);
+	struct T3Chip* const c = &t3->chip;
+	unsigned const bank = (physical >> 2 & 63) % 3;
+	uint32_t const before = pinLevels(c, bank), columns = pinLevels(c, 0), out = c->pinOut[bank];
+	bool quiet = !(c->intPending & c->intMask);
+	c->pinOut[bank] = (physical & 63) < 0x24 ? out | value : out & ~value;
+	uint32_t const now = pinLevels(c, bank), columnsNow = pinLevels(c, 0);
+	quiet = quiet && !((now & ~before & c->pinRising[bank]) | (before & ~now & c->pinFalling[bank]) | (columnsNow & ~columns & c->pinRising[0]) | (columns & ~columnsNow & c->pinFalling[0]));
+	c->pinOut[bank] = out;
+	if (quiet) {
+		t3ChipWrite(t3, physical, value, 4);
+	}
+	return quiet;
+}
+
 // In fifths of the crystal's ticks: a pair comes each `wait` of them, and the last came soundPart ago
 void t3Sound(struct T3* t3, int16_t before[4], int16_t out[T3_PAIRS * 2]) {
 	struct T3Chip* const c = &t3->chip;

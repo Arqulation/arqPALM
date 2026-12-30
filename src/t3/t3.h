@@ -205,6 +205,8 @@ struct T3Pages {
 	uint32_t domains;
 	// [privileged]: where a register that stands still for a slice was last read (cpu.c), the KB it is in and that KB's place
 	struct { uint32_t tag, physical; } still[2];
+	// ... and where the T3's output pins were last set or cleared
+	struct { uint32_t tag; } pins[2];
 	// How many of the pages with compiled code were found where they were, and when (jit.c)
 	uint32_t checked, checkedAt;
 };
@@ -345,6 +347,9 @@ uint32_t mx1NextEnd(struct T3*);
 uint32_t ma2NextEnd(const struct T3*);
 uint32_t t3ChipRead(struct T3*, uint32_t physical, int size);
 void t3ChipWrite(struct T3*, uint32_t physical, uint32_t value, int size);
+// Sets or clears output pins, as 40E00018 to 40E0002C do, if that is all it does: false, and nothing done, where an
+// interrupt waits or would come of it
+bool t3ChipPins(struct T3* t3, uint32_t physical, uint32_t value);
 uint32_t t3NextEvent(const struct T3*);
 void t3Interrupt(struct T3*, int number, bool on);
 // ma2.c

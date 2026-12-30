@@ -28,6 +28,13 @@ static bool standsStill(const struct T3* t3, uint32_t physical) {
 	return t3->zodiac ? physical == ZODIAC_TIMER1 || physical == ZODIAC_TIMER2 || (physical - W4200_AT < W4200_WINDOW && w4200StandsStill(physical - W4200_AT)) : physical == TIMER;
 }
 
+// Output pins set and cleared: the T3's system does this thousands of times a frame while it waits
+enum { PINS = 0x40e00000 };
+
+static bool isPins(const struct T3* t3, uint32_t physical) {
+	return !t3->zodiac && physical - (PINS + 0x18) < 0x18;
+}
+
 static void forgetSet(struct T3* t3, struct T3Pages* set) {
 	struct T3Page* const pages = &set->page[0][0][0];
 	if (set->takenCount <= T3_TAKEN) {
@@ -41,6 +48,7 @@ static void forgetSet(struct T3* t3, struct T3Pages* set) {
 	}
 	set->takenCount = 0;
 	set->still[0].tag = set->still[1].tag = NO_PAGE;
+	set->pins[0].tag = set->pins[1].tag = NO_PAGE;
 	set->domains = t3->cp.domains;
 }
 
@@ -351,7 +359,21 @@ uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSi
 uint32_t t3JitStore(struct T3* t3, uint32_t address, uint32_t value, uint32_t size) {
 	uint32_t physical, status;
 	uint8_t* host;
-	if ((address & (size - 1)) || !t3Translate(t3, address, true, privileged(t3), &physical, &status) || !(host = t3Memory(t3, physical, true))) {
+	bool const p = privileged(t3);
+	if (address & (size - 1)) {
+		return 0;
+	}
+	if (size == 4 && t3->pages->pins[p].tag == (address & ~1023u) && isPins(t3, PINS | (address & 1023))) {
+		return t3ChipPins(t3, PINS | (address & 1023), value);
+	}
+	if (!t3Translate(t3, address, true, p, &physical, &status)) {
+		return 0;
+	}
+	if (size == 4 && isPins(t3, physical)) {
+		t3->pages->pins[p].tag = address & ~1023u;
+		return t3ChipPins(t3, physical, value);
+	}
+	if (!(host = t3Memory(t3, physical, true))) {
 		return 0;
 	}
 	if (watched(t3, host)) {
