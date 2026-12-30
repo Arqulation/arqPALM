@@ -83,7 +83,9 @@ void dbReset(struct DbState* s, enum DbChip chip, bool power) {
 	memset(s, 0, sizeof(*s));
 	s->tickClocks = 506;
 	if (power) {
-		s->tickAt = s->tickClocks;
+		// Where in a tick of the crystal power comes on is chance. Of 64 places a timer's interrupt can have from it, one
+		// stops a Palm V's Spanish system for good: as it starts, its stack reaches into the interrupts' for a moment
+		s->tickAt = 304;
 	} else {
 		memcpy(s->r + RTCTIME, time, 4);
 		memcpy(s->r + DAYR, day, 2);
