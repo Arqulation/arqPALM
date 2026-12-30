@@ -32,7 +32,7 @@ const struct PalmModel palmModels[PALM_MODELS] = {
 
 const struct PalmRom palmRoms[PALM_ROMS] = {
 	{ 0xa2b895d5, PALM_M515, 0, 41, "en", "palmos41-en-m515.rom", false },
-	{ 0xb294a6ae, PALM_M515, 1, 41, "en", "palmos41-en-m515.rom", false },
+	{ 0xb294a6ae, PALM_M515, 1, 41, "en", "palmos41-en-m515.rom", true },
 	// (Called an m500's, but it is the first part of the m505's, and works a colour screen, which the m500 hasn't)
 	{ 0x9261a5aa, PALM_M505, 0, 40, "en", "palmos40-en-m500.rom", false },
 	{ 0x822a4679, PALM_M505, 1, 40, "en", "palmos40-en-m505.rom", false },
@@ -50,16 +50,16 @@ const struct PalmRom palmRoms[PALM_ROMS] = {
 	{ 0x58046b7e, PALM_M130, 0, 40, "en", "palmm130-40-en.rom", true },
 	{ 0xc9e55271, PALM_VISOR, 0, 35, "en", "visor-352-en.rom", false },
 	{ 0x6b2a5ad2, PALM_IIIC, 0, 40, "en", "palmiiic40-en.rom", false },
-	{ 0xa9779f3a, PALM_IIIC, 1, 35, "zh", "palmiiic350-ch.rom", false },
+	{ 0xa9779f3a, PALM_IIIC, 1, 35, "zh", "palmiiic350-ch.rom", true },
 	{ 0x1eae0253, PALM_III, 0, 33, "en", "palmos33-en-iii.rom", false },
-	{ 0x6f461f3d, PALM_III, 1, 30, "en", "palmos30-en.rom", false },
+	{ 0x6f461f3d, PALM_III, 1, 30, "en", "palmos30-en.rom", true },
 	{ 0xa5a99c45, PALM_III, 2, 33, "de", "palmos33-de-iii.rom", false },
 	{ 0xd7894f5f, PALM_III, 3, 33, "fr", "palmos33-fr-iii.rom", false },
-	{ 0xb991d6c3, PALM_III, 4, 30, "de", "palmos30-de.rom", false },
-	{ 0xa2a9ff6c, PALM_III, 5, 30, "fr", "palmos30-fr.rom", false },
-	{ 0x63a595be, PALM_III, 6, 30, "es", "palmos30-sp.rom", false },
-	{ 0x3afac7a5, PALM_PRO, 0, 20, "en", "palmos20-en-pro.rom", false },
-	{ 0x353b32d7, PALM_PERSONAL, 0, 20, "en", "palmos20-en-pers.rom", false },
+	{ 0xb991d6c3, PALM_III, 4, 30, "de", "palmos30-de.rom", true },
+	{ 0xa2a9ff6c, PALM_III, 5, 30, "fr", "palmos30-fr.rom", true },
+	{ 0x63a595be, PALM_III, 6, 30, "es", "palmos30-sp.rom", true },
+	{ 0x3afac7a5, PALM_PRO, 0, 20, "en", "palmos20-en-pro.rom", true },
+	{ 0x353b32d7, PALM_PERSONAL, 0, 20, "en", "palmos20-en-pers.rom", true },
 	{ 0x82030062, PALM_PILOT, 0, 10, "en", "palmos10-en.rom", false },
 };
 
