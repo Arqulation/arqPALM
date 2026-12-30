@@ -32,7 +32,7 @@ static void save(struct T3* t3, const char* name) {
 	if (!f) {
 		return;
 	}
-	t3Draw(t3);
+	t3Draw(t3, true);
 	fprintf(f, "P6\n%d %d\n255\n", t3->width ? t3->width : T3_WIDTH, t3->height ? t3->height : T3_HEIGHT);
 	for (int i = 0; i < T3_WIDTH * T3_HEIGHT; ++i) {
 		uint16_t const p = t3->picture[i];
@@ -262,7 +262,7 @@ int main(int argc, char** argv) {
 		}
 		if (getenv("SPEED") && i % 60 == 59) {
 			static uint64_t runBefore;
-			t3Draw(t3);
+			t3Draw(t3, true);
 			printf("second %d: %.2f ms a frame, %.1f million instructions, picture %08lx\n", i / 60, second / 60, (double) (run - runBefore) / 1e6, crc32(0, (const Bytef*) t3->picture, sizeof(t3->picture)));
 			runBefore = run;
 		}

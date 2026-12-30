@@ -485,7 +485,9 @@ void palmRunFrame(struct Palm* palm) {
 	palm->sample = 0;
 	palm->m.frameEnd = palm->m.db.tick + PALM_FRAME_TICKS;
 	palmCpuRun();
-	draw(palm);
+	if (!palm->unseen) {
+		draw(palm);
+	}
 }
 
 // --- States: a header, the machine, the processor and the memory the model has

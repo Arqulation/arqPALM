@@ -269,7 +269,8 @@ void t3Reset(struct T3*);
 void t3Button(struct T3*);
 // Runs for so many ticks of the 3.6864 MHz clock
 void t3Run(struct T3*, uint32_t ticks);
-void t3Draw(struct T3*);
+// Unseen, only what the LCD unit itself keeps of a picture (its palette, its size) is brought up to date
+void t3Draw(struct T3*, bool seen);
 // state.c
 size_t t3StateSize(const struct T3*);
 void t3SaveState(const struct T3*, uint8_t* out);
@@ -356,7 +357,7 @@ void ma2Mix(struct T3*, int16_t out[MA2_PAIRS * 2]);   // adds what it played in
 // w4200.c, by what is in its window
 void w4200Reset(struct T3*);
 bool w4200Lies(const struct T3* t3);
-void w4200Draw(struct T3*);
+void w4200Draw(struct T3*, bool seen);
 void w4200Run(struct T3*, uint32_t ticks);
 uint32_t w4200NextEvent(const struct T3*);   // in ticks
 uint8_t* w4200Memory(struct T3*, uint32_t at);

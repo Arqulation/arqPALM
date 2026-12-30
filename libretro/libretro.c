@@ -284,11 +284,17 @@ static void readInput(void) {
 }
 
 // Where the stylus is, for a player moving it with a stick: a cross with the picture's colours turned round
-static const uint32_t* withStylus(void) {
+// (NULL for a frame nobody sees, which isn't drawn)
+static const uint32_t* withStylus(bool seen) {
 	static uint32_t shown[T3_WIDTH * T3_HEIGHT];
+	if (t3) {
+		t3Draw(t3, seen);
+	}
+	if (!seen) {
+		return NULL;
+	}
 	int const width = pictureWidth(), height = t3 ? pictureHeight() : PALM_HEIGHT + PALM_SILK;
 	if (t3) {
-		t3Draw(t3);
 		for (int i = 0; i < T3_WIDTH * T3_HEIGHT; i++) {
 			uint32_t const c = t3->picture[i], red = c >> 11, green = c >> 5 & 63, blue = c & 31;
 			shown[i] = (red << 3 | red >> 2) << 16 | (green << 2 | green >> 4) << 8 | (blue << 3 | blue >> 2);
@@ -374,6 +380,11 @@ void retro_run(void) {
 	}
 	readInput();
 	cardsFrame();
+	// Those the frontend shows nobody, as run-ahead's and netplay's
+	int wanted = RETRO_AV_ENABLE_VIDEO;
+	bool dupe = false;
+	bool const seen = !environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &wanted) || wanted & RETRO_AV_ENABLE_VIDEO ||
+		!environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) || !dupe;
 	if (t3) {
 		static int16_t pairs[T3_PAIRS * 2];
 		t3Run(t3, T3_FRAME);
@@ -385,10 +396,13 @@ void retro_run(void) {
 			}
 		}
 		audio_batch_cb(pairs, T3_PAIRS);
-		video_cb(withStylus(), (unsigned) pictureWidth(), (unsigned) pictureHeight(), (size_t) pictureWidth() * sizeof(uint32_t));
+		const uint32_t* const picture = withStylus(seen);
+		video_cb(picture, (unsigned) pictureWidth(), (unsigned) pictureHeight(), (size_t) pictureWidth() * sizeof(uint32_t));
 		return;
 	}
+	palm.unseen = !seen;
 	palmRunFrame(&palm);
+	palm.unseen = false;
 	if (palm.wantsGrey && !greyTold) {
 		greyTold = true;
 		arqLoadError(environ_cb, logger, "arqPALM", "this program draws on a grey Palm's screen: if its picture is missing here, choose the Palm Vx under Machine");
@@ -400,7 +414,7 @@ void retro_run(void) {
 		}
 	}
 	audio_batch_cb(palm.samples, PALM_FRAME_TICKS);
-	video_cb(withStylus(), PALM_WIDTH, (unsigned) pictureHeight(), PALM_WIDTH * sizeof(uint32_t));
+	video_cb(withStylus(seen), PALM_WIDTH, (unsigned) pictureHeight(), PALM_WIDTH * sizeof(uint32_t));
 }
 
 // --- The system ROM, by its contents whatever the file is called

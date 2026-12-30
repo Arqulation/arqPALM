@@ -109,6 +109,7 @@ struct Palm {
 	struct PalmDisk card;   // what the one for its slot holds, the caller's to open and close
 	struct PalmLoader* loader;   // only while a game is put in
 	int sample;          // of this frame, the next
+	bool unseen;         // the frames to come are shown to nobody: they aren't drawn
 	uint32_t picture[PALM_WIDTH * (PALM_HEIGHT + PALM_SILK)];   // XRGB8888
 	int16_t samples[PALM_FRAME_TICKS * 2];   // a stereo pair for each tick of the crystal
 	uint32_t time;       // for its clock as a game is put in: seconds since the start of 1904; 0 leaves the clock be

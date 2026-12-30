@@ -838,9 +838,9 @@ void t3ChipReset(struct T3* t3) {
 }
 
 // The picture the LCD unit's first channel reads: frames of dots by the palette or of 16 bits, and the palette in between
-void t3Draw(struct T3* t3) {
+void t3Draw(struct T3* t3, bool seen) {
 	if (t3->zodiac) {
-		w4200Draw(t3);
+		w4200Draw(t3, seen);
 		return;
 	}
 	struct T3Chip* const c = &t3->chip;
@@ -848,7 +848,9 @@ void t3Draw(struct T3* t3) {
 	unsigned const depth = 1u << (c->lcd[3] >> 24 & 7);
 	uint32_t const size = (uint32_t) T3_WIDTH * T3_HEIGHT * depth / 8;
 	uint32_t done = 0;
-	memset(t3->picture, 0, sizeof(t3->picture));
+	if (seen) {
+		memset(t3->picture, 0, sizeof(t3->picture));
+	}
 	if (!(c->lcd[0] & 1) || depth > 16) {
 		return;
 	}
@@ -858,15 +860,25 @@ void t3Draw(struct T3* t3) {
 			for (uint32_t i = 0; i < length / 2 && i < 256; ++i) {
 				c->palette[i] = (uint16_t) (readWord(t3, from + i * 2) >> (i & 1) * 16);
 			}
+		} else if (!seen) {
+			done += length;
 		} else {
-			for (uint32_t i = 0; i < length && done < size; ++i, ++done) {
+			// By pieces of at most 1 KB, the smallest page there is
+			for (uint32_t i = 0, piece; i < length && done < size; i += piece, done += piece) {
+				piece = 1024 - ((from + i) & 1023);
+				piece = piece > length - i ? length - i : piece;
+				piece = piece > size - done ? size - done : piece;
 				const uint8_t* const p = t3Memory(t3, from + i, false);
-				uint8_t const byte = p ? *p : 0;
+				if (!p) {
+					continue;
+				}
 				if (depth == 16) {
-					t3->picture[done >> 1] |= (uint16_t) (byte << (done & 1) * 8);
-				} else {
+					memcpy((uint8_t*) t3->picture + done, p, piece);
+					continue;
+				}
+				for (uint32_t byte = 0; byte < piece; ++byte) {
 					for (unsigned dot = 0; dot < 8 / depth; ++dot) {
-						t3->picture[done * (8 / depth) + dot] = c->palette[byte >> dot * depth & ((1u << depth) - 1)];
+						t3->picture[(done + byte) * (8 / depth) + dot] = c->palette[p[byte] >> dot * depth & ((1u << depth) - 1)];
 					}
 				}
 			}
