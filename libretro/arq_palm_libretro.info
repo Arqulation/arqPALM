@@ -1,16 +1,21 @@
+# Software Information
 display_name = "Palm - Palm OS (arqPALM)"
-authors = "Magnominus"
-supported_extensions = "prc|pdb|pqa|bin|img|zip"
-corename = "arqPALM"
-manufacturer = "Palm"
 categories = "Emulator"
-systemname = "Palm OS"
-systemid = "palm_os"
-database = ""
-license = "GPLv2"
+authors = "Magnominus"
+corename = "arqPALM"
+supported_extensions = "prc|pdb|pqa|bin|img|zip"
+license = "GPL-2.0-or-later"
 permissions = ""
 display_version = "0.1"
+
+# Hardware Information
+manufacturer = "Palm"
+systemname = "Palm OS"
+systemid = "palm_os"
+
+# Libretro Features
 supports_no_game = "true"
+database = ""
 savestate = "true"
 savestate_features = "deterministic"
 cheats = "false"
@@ -23,6 +28,9 @@ load_subsystem = "false"
 hw_render = "false"
 needs_fullpath = "false"
 disk_control = "true"
+is_experimental = "false"
+
+# Firmware / BIOS
 firmware_count = 4
 firmware0_desc = "palmos41-en-m515.rom (the Palm m515's system ROM)"
 firmware0_path = "palmos41-en-m515.rom"
@@ -37,4 +45,5 @@ firmware3_desc = "Tapwave Zodiac (USA) (v1.1).rom (the Zodiac's system ROM)"
 firmware3_path = "Tapwave Zodiac (USA) (v1.1).rom"
 firmware3_opt = "true"
 notes = "(!) Each machine needs its own system ROM, found in the system folder by its contents, whatever its name."
+
 description = "An emulator of Palm OS handhelds written from scratch: twelve 68000 machines from the first Pilot to the m515, and the ARM ones Tungsten T3 and Tapwave Zodiac, with recompilers for ARM and x86-64. It plays games with their data files or from images of memory cards, which can be changed while a machine runs."
