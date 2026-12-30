@@ -11,7 +11,8 @@
 // memory they came from is written. It does what the interpreter (cpu.c) does, instruction for instruction: whatever isn't
 // plain memory and registers (the chip, faults, changes of mode, writes to code) it leaves to that, one instruction at a time
 
-// False without one: a host none is written for, no memory, or PALM_JIT=0 in the environment
+// False without one: no memory, or PALM_JIT=step in the environment, for the interpreter alone. With PALM_JIT=0 blocks are
+// operations for C to run, as on a host no code can be made for
 bool t3JitCreate(struct T3*);
 void t3JitDestroy(struct T3*);
 // Runs compiled code from r15 on for up to t3->left instructions, counting them; returns how many the interpreter is to run

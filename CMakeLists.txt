@@ -31,15 +31,17 @@ add_subdirectory(arqulators)
 
 add_library(arq_palm STATIC src/palm/palm.c src/palm/cpu.c src/palm/dragonball.c src/palm/s1d13706.c src/palm/sed1375.c src/palm/mediaq.c src/palm/card.c src/palm/disk.c src/palm/strip.c src/palm/files.c src/palm/makecard.c src/palm/loader.c src/palm/steps.c src/palm/keep.c
 	src/t3/cpu.c src/t3/chip.c src/t3/slot.c src/t3/codec.c src/t3/install.c src/t3/keep.c src/t3/state.c src/t3/mx1.c src/t3/w4200.c src/t3/ma2.c)
-# The T3's recompiler, where there is a backend for the host
+# The T3's recompiler, with a backend for the host where there is one
+target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/ops/backend.c)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/a64/backend.c)
+	target_sources(arq_palm PRIVATE src/t3/a64/backend.c)
+	target_compile_definitions(arq_palm PRIVATE T3_NATIVE)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
-	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/a32/backend.c)
+	target_sources(arq_palm PRIVATE src/t3/a32/backend.c)
+	target_compile_definitions(arq_palm PRIVATE T3_NATIVE)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT WIN32)
-	target_sources(arq_palm PRIVATE src/t3/jit.c src/t3/x64/backend.c)
-else()
-	target_sources(arq_palm PRIVATE src/t3/nojit.c)
+	target_sources(arq_palm PRIVATE src/t3/x64/backend.c)
+	target_compile_definitions(arq_palm PRIVATE T3_NATIVE)
 endif()
 target_include_directories(arq_palm PUBLIC src)
 target_link_libraries(arq_palm PRIVATE arqulators-arm arqulators-emit arqulators-opl4 PUBLIC arqulators-m68k arqulators-common ZLIB::ZLIB)
