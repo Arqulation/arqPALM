@@ -184,6 +184,11 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("%s\n", t3[1]->jit && t3[2]->jit ? "all three ways" : "not all ways are there");
+	uint8_t* const state = malloc(t3StateSize(t3[0]));
+	if (!state) {
+		puts("no memory");
+		return 1;
+	}
 	int left = 0;
 	for (int p = 0; p < programs; ++p) {
 		bool const thumb = p & 1;
@@ -212,13 +217,14 @@ int main(int argc, char** argv) {
 			int32_t const count = 1 + (int32_t) below(60);
 			if (!stepRuns(t3[0], count)) {
 				++left;
+				t3SaveState(t3[0], state);
 				for (int w = 1; w < WAYS; ++w) {
+					if (!t3LoadState(t3[w], state, t3StateSize(t3[0]))) {
+						puts("a state didn't load");
+						return 1;
+					}
 					t3JitFlush(t3[w]);
 					t3[w]->instructions = t3[0]->instructions;
-					t3[w]->cpu = t3[0]->cpu;
-					t3[w]->cp = t3[0]->cp;
-					t3ForgetPages(t3[w]);
-					memcpy(t3[w]->ram, t3[0]->ram, T3_RAM_SIZE);
 				}
 				break;
 			}
@@ -241,6 +247,7 @@ int main(int argc, char** argv) {
 	for (int w = 0; w < WAYS; ++w) {
 		t3Destroy(t3[w]);
 	}
+	free(state);
 	free(rom);
 	return 0;
 }

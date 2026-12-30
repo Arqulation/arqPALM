@@ -66,6 +66,9 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
       but where a program writes over the system's page table: compiled code sees that later, as a real chip's TLB would
 - [x] Save states quick enough for run-ahead: of the 64 MB only the pages written since are copied
 - [x] The recompiler for 32-bit ARM
+- [x] Where there is no recompiler, or the host lets no code be made: blocks as rows of operations that C runs, found, linked and
+      dropped as compiled ones are. `PALM_JIT=0` picks them, `PALM_JIT=step` the interpreter alone; `cputest` holds the three
+      against each other
 - [ ] Its speed measured on every handheld
 - [x] The library's games that stop, stay blank or lose their picture on it: 20 of 234, each looked into, and none found to be
       the emulator's doing. Most of them run on the m515. Nine write into the ROM, where the serial number is; four write to
