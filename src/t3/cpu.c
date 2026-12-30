@@ -14,7 +14,8 @@
 // The processor: Arqulators' ARM core as an ARMv5TE, with the XScale's memory management unit and coprocessors. Every
 // instruction takes one step of time; the caches hold nothing that memory doesn't, so cleaning them does nothing
 
-enum { PAGE = 4096, NO_PAGE = 1 };
+// (No page: compiled code compares a page and the low bits an address of a word must not have, so no 1, 2 or 3)
+enum { PAGE = 4096, NO_PAGE = 0xfff };
 enum { CONTROL_MMU = 1, CONTROL_ALIGN = 2, CONTROL_SYSTEM = 1 << 8, CONTROL_ROM = 1 << 9, CONTROL_VECTORS = 1 << 13 };
 // Stands in the pipeline for code that couldn't be fetched: it faults if it is reached
 enum { NO_CODE = 0xe7f000f0 };

@@ -155,7 +155,7 @@ void t3JitFlush(struct T3* t3) {
 		c->linksUsed = 0;
 		memset(c->table, 0, sizeof(c->table));
 		for (uint32_t k = 0; k < (1u << JIT_TABLE_BITS); ++k) {
-			c->entries[k] = (struct JitEntry) { .key = (uint32_t) NO_KEY };
+			c->entries[k] = (struct JitEntry) { .key = noKey(k) };
 			c->links[k].used = false;
 			c->links[k].count = 0;
 		}
@@ -342,7 +342,7 @@ void t3JitWrote(struct T3* t3, uint32_t offset, uint32_t size) {
 			b->valid = false;
 			struct JitEntry* const fast = &j->core[entry >> 31].entries[jitSlot(b->key)];
 			if (fast->key == b->key) {
-				fast->key = (uint32_t) NO_KEY;
+				fast->key = noKey(jitSlot(b->key));
 			}
 			patchJump(j, b->guard, b->leave);
 			p->list[i] = p->list[--p->count];
