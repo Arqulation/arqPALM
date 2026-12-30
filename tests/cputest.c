@@ -59,6 +59,8 @@ static uint32_t armInstruction(void) {
 	case 10:
 	case 11:
 		return cond | 0x08000000 | below(4) << 23 | below(4) << 20 | base() << 16 | (below(8) ? any() & 0x70ff : any() & 0xffff);
+	case 14:
+		return cond | 0x012fff10 | below(2) << 5 | (below(3) ? base() : reg());   // BX, BLX
 	case 12:
 		return cond | 0x01000090 | below(2) << 22 | below(15) << 16 | low | below(15);   // SWP
 	case 13:
@@ -80,6 +82,8 @@ static uint16_t thumbInstruction(void) {
 		return (uint16_t) (0x4000 | below(16) << 6 | below(64));   // register operations
 	case 1:
 		return (uint16_t) (0x4400 | below(3) << 8 | below(256));   // with the high registers
+	case 8:
+		return (uint16_t) (below(3) ? below(0x4000) : 0x4700 | (below(256) & 0xf8));   // BX, BLX
 	case 2:
 		return (uint16_t) (0xd000 | below(14) << 8 | (below(4) ? below(12) : 253 - below(10)));   // conditional branches
 	case 3:
