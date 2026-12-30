@@ -72,16 +72,14 @@ void t3ForgetAllWrites(struct T3* t3) {
 		struct T3Pages* const set = &t3->pageSets[s];
 		struct T3Page* const pages = &set->page[0][0][0];
 		if (set->takenCount > T3_TAKEN) {
-			for (int p = 0; p < 2; ++p) {
-				for (int i = 0; i < T3_TLB; ++i) {
-					set->page[p][1][i].tag = NO_PAGE;
-				}
+			for (int i = 1; i < 4 * T3_TLB; i += 2) {
+				pages[i].tag = NO_PAGE;
 			}
 			continue;
 		}
 		unsigned kept = 0;
 		for (unsigned i = 0; i < set->takenCount; ++i) {
-			if (set->taken[i] / T3_TLB & 1) {
+			if (set->taken[i] & 1) {
 				pages[set->taken[i]].tag = NO_PAGE;
 			} else {
 				set->taken[kept++] = set->taken[i];
@@ -92,11 +90,16 @@ void t3ForgetAllWrites(struct T3* t3) {
 }
 
 void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
-	for (int p = 0; p < 2 * T3_PAGE_SETS; ++p) {
-		for (int i = 0; i < T3_TLB; ++i) {
-			struct T3Page* const page = &t3->pageSets[p / 2].page[p & 1][1][i];
-			if (page->tag != NO_PAGE && page->host + page->tag == host) {
-				page->tag = NO_PAGE;
+	for (int s = 0; s < T3_PAGE_SETS; ++s) {
+		struct T3Pages* const set = &t3->pageSets[s];
+		struct T3Page* const pages = &set->page[0][0][0];
+		bool const all = set->takenCount > T3_TAKEN;
+		unsigned const count = all ? 4 * T3_TLB : set->takenCount;
+		for (unsigned i = 0; i < count; ++i) {
+			unsigned const at = all ? i : set->taken[i];
+			struct T3Page* const page = &pages[at];
+			if ((at & 1) && page->tag != NO_PAGE && page->host + page->tag == host) {
+				page->tag = NO_PAGE;   // (still among those taken: it may be there twice then, which does no harm)
 			}
 		}
 	}
@@ -233,7 +236,7 @@ static void keepPage(struct T3* t3, uint32_t address, bool write, bool privilege
 	}
 	uint32_t const page = address & ~(PAGE - 1u);
 	struct T3Pages* const set = t3->pages;
-	struct T3Page* const at = &set->page[privileged][write][page >> 12 & (T3_TLB - 1)];
+	struct T3Page* const at = &set->page[privileged][page >> 12 & (T3_TLB - 1)][write];
 	if (at->tag == NO_PAGE) {
 		if (set->takenCount < T3_TAKEN) {
 			set->taken[set->takenCount] = (uint16_t) (at - &set->page[0][0][0]);
@@ -282,7 +285,7 @@ static inline void checkAligned(struct T3* t3, uint32_t address, int size) {
 static inline uint32_t cpuRead(struct T3* t3, uint32_t address, int size, bool seq) {
 	checkAligned(t3, address, size);
 	address &= ~(size - 1u);
-	const struct T3Page* const page = &t3->pages->page[privileged(t3)][0][address >> 12 & (T3_TLB - 1)];
+	const struct T3Page* const page = &t3->pages->page[privileged(t3)][address >> 12 & (T3_TLB - 1)][0];
 	if (page->tag != (address & ~(PAGE - 1u))) {
 		uint32_t physical;
 		const uint8_t* const host = findPage(t3, address, false, &physical);
@@ -294,7 +297,7 @@ static inline uint32_t cpuRead(struct T3* t3, uint32_t address, int size, bool s
 static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int size, bool seq) {
 	checkAligned(t3, address, size);
 	address &= ~(size - 1u);
-	const struct T3Page* const page = &t3->pages->page[privileged(t3)][1][address >> 12 & (T3_TLB - 1)];
+	const struct T3Page* const page = &t3->pages->page[privileged(t3)][address >> 12 & (T3_TLB - 1)][1];
 	if (page->tag != (address & ~(PAGE - 1u))) {
 		uint32_t physical;
 		uint8_t* const host = findPage(t3, address, true, &physical);
@@ -364,7 +367,7 @@ uint32_t t3JitStore(struct T3* t3, uint32_t address, uint32_t value, uint32_t si
 
 uint8_t* t3JitProbe(struct T3* t3, uint32_t address, uint32_t write) {
 	keepPage(t3, address, write, privileged(t3));
-	const struct T3Page* const page = &t3->pages->page[privileged(t3)][write][address >> 12 & (T3_TLB - 1)];
+	const struct T3Page* const page = &t3->pages->page[privileged(t3)][address >> 12 & (T3_TLB - 1)][write];
 	return page->tag == (address & ~(PAGE - 1u)) ? page->host : NULL;
 }
 

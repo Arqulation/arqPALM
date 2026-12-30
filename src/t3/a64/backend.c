@@ -199,10 +199,10 @@ static void emitDispatch(struct Emitter* e, const struct JitCore* jc, const uint
 // x8 = the host's page for the address in w0, less its own, when it is one last used; returns the branch taken when not (also
 // for an address that isn't a multiple of size). Changes x16 and x17
 static uint8_t* findPage(struct Emitter* e, int size, bool write) {
-	unsigned const table = write ? T3_TLB * sizeof(struct T3Page) : 0;
+	unsigned const table = write ? sizeof(struct T3Page) : 0;
 	aLogicImm(e, A_AND_IMM, 16, 0, 0xfffff000u | (uint32_t) (size - 1));
 	aUbfx(e, 17, 0, 12, (unsigned) __builtin_ctz(T3_TLB));
-	aDp(e, A_ADD | W64, 17, PAGES, 17, S_LSL, 4);
+	aDp(e, A_ADD | W64, 17, PAGES, 17, S_LSL, 5);
 	aLdrX(e, 8, 17, table + offsetof(struct T3Page, tag));
 	aDp(e, A_SUBS | W64, ZR, 8, 16, S_LSL, 0);
 	uint8_t* const other = aBcond(e, C_NE, NULL);

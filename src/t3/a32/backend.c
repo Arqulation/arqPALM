@@ -165,17 +165,18 @@ static void emitDispatch(struct Emitter* e, const struct JitCore* jc) {
 // r2 = the host's page for the address in r0, less its own, when it is one last used; returns the branch taken when not (also
 // for an address that isn't a multiple of size). Changes r3 and r12
 static uint8_t* findPage(struct Emitter* e, int core, int size, bool write) {
-	uint32_t const table = (uint32_t) ((size_t) (core * 2 + write) * T3_TLB * sizeof(struct T3Page));
-	_Static_assert(T3_TLB == 1 << 9, "the bits of the address that pick an entry");
+	unsigned const way = write ? sizeof(struct T3Page) : 0;
+	uint32_t const table = (uint32_t) ((size_t) core * 2 * T3_TLB * sizeof(struct T3Page));
+	_Static_assert(T3_TLB == 1 << 11 && sizeof(struct T3Page) == 16, "the bits of the address that pick an entry");
 	ldrF(e, R2, offsetof(struct T3, pages));
-	aUbfx(e, R12, R0, 12, 9);
-	aDpR(e, C_AL, D_ADD, false, R2, R2, R12, S_LSL, 4);
+	aUbfx(e, R12, R0, 12, 11);
+	aDpR(e, C_AL, D_ADD, false, R2, R2, R12, S_LSL, 5);
 	if (table) {
 		aDpI(e, C_AL, D_ADD, false, R2, R2, table);
 	}
-	aLdr(e, R12, R2, offsetof(struct T3Page, tag));
+	aLdr(e, R12, R2, way + offsetof(struct T3Page, tag));
 	aDpR(e, C_AL, D_MOV, false, R3, 0, R0, S_LSR, 12);
-	aLdr(e, R2, R2, offsetof(struct T3Page, host));
+	aLdr(e, R2, R2, way + offsetof(struct T3Page, host));
 	if (size > 1) {
 		aDpI(e, C_AL, D_TST, true, 0, R0, (uint32_t) size - 1);
 	}

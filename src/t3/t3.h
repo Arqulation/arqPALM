@@ -23,7 +23,7 @@ enum {
 	T3_CLOCK = 3686400,
 	T3_FRAME = T3_CLOCK / 60,
 	T3_PACE = 27,
-	T3_TLB = 512,
+	T3_TLB = 2048,
 	T3_DECODED = 1 << 14,
 	T3_SOUND = 2048,
 	T3_ROWS = 5,
@@ -197,8 +197,8 @@ struct T3Page {
 
 enum { T3_PAGE_SETS = 4, T3_TAKEN = 256, T3_PLACES = 8 };
 struct T3Pages {
-	// [privileged][writing]
-	struct T3Page page[2][2][T3_TLB];
+	// [privileged][by the address][writing]. (The system uses pages 2 MB apart by turns: they need places of their own)
+	struct T3Page page[2][T3_TLB][2];
 	// Which of them are taken, to forget them all; more than fit when all may be
 	uint16_t taken[T3_TAKEN];
 	unsigned takenCount;

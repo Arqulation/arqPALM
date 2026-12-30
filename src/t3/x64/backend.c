@@ -163,11 +163,11 @@ static void emitDispatch(struct Emitter* e, const struct JitCore* jc) {
 // rax = the host's page for the address in ecx, less its own, when it is one last used; returns the jump taken when not (also
 // for an address that isn't a multiple of size). Changes rdx
 static uint8_t* findPage(struct Emitter* e, int core, int size, bool write) {
-	int32_t const table = (int32_t) ((size_t) (core * 2 + write) * T3_TLB * sizeof(struct T3Page));
+	int32_t const table = (int32_t) (((size_t) core * 2 * T3_TLB + write) * sizeof(struct T3Page));
 	xMovRR(e, 4, RAX, RCX);
 	xShiftI(e, X_SHR, 4, R(RAX), 12);
 	xAluI(e, X_AND, 4, R(RAX), T3_TLB - 1);
-	xShiftI(e, X_SHL, 4, R(RAX), 4);
+	xShiftI(e, X_SHL, 4, R(RAX), 5);
 	xAluRM(e, X_ADD, 8, RAX, field(offsetof(struct T3, pages)));
 	xMovRR(e, 4, RDX, RCX);
 	xAluI(e, X_AND, 4, R(RDX), (int32_t) (0xfffff000u | (uint32_t) (size - 1)));
