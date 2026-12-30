@@ -248,11 +248,15 @@ void palmWrite(struct Palm* palm, uint32_t address, uint16_t data, bool upper, b
 	if (palm->seen) {
 		palm->seen(address, data, upper, lower, true);
 	}
+	// Where in the memory the chip's own picture starts: a program sets it, or draws at what it says, which is nowhere when a
+	// colour machine's system has set it
+	enum { LSSA = 0xfffffa00, PICTURE = PALM_WIDTH * PALM_HEIGHT };
+	const uint8_t* const start = palm->m.db.r + (LSSA - REGISTERS);
+	bool const draws = address < REGISTERS && address - ((uint32_t) start[0] << 24 | (uint32_t) start[1] << 16 | (uint32_t) start[2] << 8 | start[3]) < PICTURE;
+	if ((draws || address - LSSA < 4) && screenOf(palm) != PALM_GREY && palmCpuPc() - palmModels[palm->model].rom >= palmModels[palm->model].romSize) {
+		palm->wantsGrey = true;
+	}
 	if (address >= REGISTERS) {
-		enum { LSSA = 0xfffffa00 };   // where in the memory the chip's own picture starts
-		if (address - LSSA < 4 && screenOf(palm) != PALM_GREY && palmCpuPc() - palmModels[palm->model].rom >= palmModels[palm->model].romSize) {
-			palm->wantsGrey = true;
-		}
 		dbWrite(&palm->m.db, &palm->board, address - REGISTERS, data, upper, lower);
 	}
 }
