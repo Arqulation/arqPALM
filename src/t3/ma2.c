@@ -291,6 +291,16 @@ static void queueTake(struct Ma2* c, int count) {
 	memmove(c->queue, c->queue + count, c->queued);
 }
 
+uint32_t ma2NextEnd(const struct T3* t3) {
+	const struct Ma2* const c = &t3->ma2;
+	int const size = c->queue[0] & 0x80 ? 4 : 3;
+	if (c->queued < size || !(c->registers[RUNS] & 1)) {
+		return UINT32_MAX;
+	}
+	uint32_t const all = (size == 4 ? ((c->queue[0] & 0x7fu) + 1) * 128 + (c->queue[1] & 0x7f) : c->queue[0]) * beatOf(c);
+	return all > c->waited ? all - c->waited : 0;
+}
+
 static void queueRun(struct T3* t3, uint32_t ticks) {
 	struct Ma2* const c = &t3->ma2;
 	if (!c->queued || !(c->registers[RUNS] & 1)) {

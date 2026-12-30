@@ -15,7 +15,7 @@
 
 enum {
 	MAX_INSTS = 64,
-	MAX_BLOCKS = 1 << 15,
+	MAX_BLOCKS = 1 << 16,
 	MAX_SITES = 1 << 19,
 	SITE_CACHE_SIZE = 1024,
 	// The code memory, the backend's shared routines first and blocks after them. A block takes at most BLOCK_ROOM; with less

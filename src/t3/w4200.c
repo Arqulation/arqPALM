@@ -391,18 +391,17 @@ static void turned(struct T3* t3) {
 	uint32_t const at = *reg(g, SOURCE_AT) & 0xfffffe, pitch = *reg(g, SOURCE_PITCH) & 0x3fff;
 	int const width = (int) (size >> 16 & 0xfff), height = (int) (size & 0xfff), toX = (int16_t) (to >> 16), toY = (int16_t) to;
 	int const fromX = (int) (from >> 16 & 0x3fff), fromY = (int) (from & 0x3fff), right = ways & FROM_RIGHT ? 1 : -1, down = ways & FROM_DOWN ? 1 : -1;
-	bool const turns = !(ways & TO_LINES) != !(ways & FROM_LINES);
+	bool const turns = !(ways & TO_LINES) != !(ways & FROM_LINES), mirrored = (right > 0) != !!(ways & TO_RIGHT);
 	static uint16_t source[0x1000], line[0x1000];
 	for (int row = 0; row < height; ++row) {
 		if (!turns) {
-			readLine(t3, at + (uint32_t) ((fromY + row * down) * (int) pitch + fromX - (right < 0 ? width - 1 : 0)) * 2, width, source);
-		}
-		for (int i = 0; i < width; ++i) {
-			uint16_t dot = source[right < 0 ? width - 1 - i : i];
-			if (turns) {
-				readLine(t3, at + (uint32_t) ((fromY + i * down) * (int) pitch + fromX + row * right) * 2, 1, &dot);
+			readLine(t3, at + (uint32_t) ((fromY + row * down) * (int) pitch + fromX - (right < 0 ? width - 1 : 0)) * 2, width, mirrored ? source : line);
+			for (int i = 0; mirrored && i < width; ++i) {
+				line[i] = source[width - 1 - i];
 			}
-			line[ways & TO_RIGHT ? i : width - 1 - i] = dot;
+		}
+		for (int i = 0; turns && i < width; ++i) {
+			readLine(t3, at + (uint32_t) ((fromY + i * down) * (int) pitch + fromX + row * right) * 2, 1, &line[ways & TO_RIGHT ? i : width - 1 - i]);
 		}
 		drawLineBy(t3, *reg(g, SCALE_OPERATION) >> 16 & 0xff, ways & TO_RIGHT ? toX : toX - (width - 1), ways & TO_DOWN ? toY + row : toY - row, width, line, NULL);
 	}
@@ -567,6 +566,8 @@ static uint32_t readRegister(struct T3* t3, uint32_t number) {
 		return value;
 	}
 }
+
+bool w4200StandsStill(uint32_t at) { return at < sizeof(((struct W4200*) 0)->settings) || (at - REGISTERS < REGISTERS_SIZE && at - REGISTERS != CONVERTER_SAMPLES); }
 
 uint32_t w4200Read(struct T3* t3, uint32_t at) {
 	struct W4200* const g = &t3->w4200;

@@ -437,6 +437,21 @@ static void writeDma(struct T3* t3, uint32_t offset, uint32_t value) {
 	dmaLine(t3);
 }
 
+uint32_t mx1NextEnd(struct T3* t3) {
+	uint32_t next = ma2NextEnd(t3);
+	int const number = soundChannel(&t3->mx1);
+	if (number >= 0) {
+		const struct Mx1Channel* const d = &t3->mx1.dma.channel[number];
+		uint32_t const count = d->registers[DMA_COUNT] & 0xffffff, rate = mx1SoundRate(t3);
+		uint64_t const parts = (count > d->done + 4 ? (count - d->done + 3) / 4 : 1) * (uint64_t) T3_CLOCK - t3->chip.soundPart;
+		if (rate && parts < (uint64_t) rate * T3_FRAME) {
+			uint32_t const end = (uint32_t) (parts / rate);
+			next = end < next ? end : next;
+		}
+	}
+	return next;
+}
+
 uint32_t mx1NextEvent(const struct T3* t3) {
 	const struct Mx1* const m = &t3->mx1;
 	uint32_t next = T3_CLOCK / 512 - m->samplePart;

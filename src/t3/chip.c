@@ -123,6 +123,33 @@ uint32_t t3NextEvent(const struct T3* t3) {
 	return next > 512 && soundChannel((struct T3Chip*) c) ? 512 : next;
 }
 
+uint32_t t3NextEnd(struct T3* t3) {
+	if (t3->zodiac) {
+		return mx1NextEnd(t3);
+	}
+	struct T3Chip* const c = &t3->chip;
+	if (c->wire.leaving) {   // (counted in slices)
+		return 0;
+	}
+	const struct T3DmaChannel* const d = soundChannel(c);
+	if (!d || !(c->plain[4][0] & 1)) {
+		return UINT32_MAX;
+	}
+	uint32_t const divider = c->plain[4][0x60 >> 2] & 0x7f, wait = 32 * (divider ? divider : 26), pairs = ((d->command & 0x1fff) + 3) / 4;
+	uint32_t const parts = (pairs ? pairs : 1) * wait;
+	return parts > c->soundPart ? (parts - c->soundPart + 4) / 5 : 0;
+}
+
+void t3ChipCatchUp(struct T3* t3) {
+	uint32_t const owed = t3->owed;
+	if (owed) {
+		t3->owed = 0;
+		t3->due = t3->due > owed ? t3->due - owed : 0;
+		t3->end = t3->end > owed ? t3->end - owed : 0;
+		t3ChipRun(t3, owed);
+	}
+}
+
 void t3ChipRun(struct T3* t3, uint32_t ticks) {
 	if (t3->zodiac) {
 		mx1Run(t3, ticks);
@@ -696,6 +723,7 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 }
 
 uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
+	t3ChipCatchUp(t3);
 	if (t3->zodiac) {
 		return mx1Read(t3, physical, size);
 	}
@@ -711,6 +739,8 @@ uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
 }
 
 void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
+	t3ChipCatchUp(t3);
+	t3->due = 0;   // (it may change what comes next)
 	if (t3->zodiac) {
 		mx1Write(t3, physical, value, size);
 		return;

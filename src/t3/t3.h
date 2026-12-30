@@ -138,7 +138,7 @@ struct Mx1 {
 	// Memory moved without the processor: 11 channels, each with its eight registers and what it has started with
 	struct {
 		uint32_t control, status, mask, others[29];
-		struct { uint32_t registers[16], from, to, done; } channel[11];
+		struct Mx1Channel { uint32_t registers[16], from, to, done; } channel[11];
 	} dma;
 	// The units that only keep what is written, by their page
 	uint32_t plain[64][64];
@@ -228,6 +228,9 @@ struct T3 {
 	struct W4200 w4200;
 	struct Ma2 ma2;
 	uint64_t instructions;
+	// The chips' time: how many ticks they are behind the processor, and how far from where they are the next event is and what
+	// t3NextEnd says. They catch up when they are looked at too, so nobody sees them late
+	uint32_t owed, due, end;
 	bool idle;
 	bool asleep;
 	uint8_t* rom;
@@ -333,6 +336,12 @@ unsigned t3CardWaits(const struct T3*);
 // chip.c
 void t3ChipReset(struct T3*);
 void t3ChipRun(struct T3*, uint32_t ticks);
+// How long until something ends that interrupts, but that t3NextEvent leaves to be seen soon after
+uint32_t t3NextEnd(struct T3*);
+// Has the chips do what they owe
+void t3ChipCatchUp(struct T3*);
+uint32_t mx1NextEnd(struct T3*);
+uint32_t ma2NextEnd(const struct T3*);
 uint32_t t3ChipRead(struct T3*, uint32_t physical, int size);
 void t3ChipWrite(struct T3*, uint32_t physical, uint32_t value, int size);
 uint32_t t3NextEvent(const struct T3*);
@@ -351,6 +360,8 @@ void w4200Draw(struct T3*);
 void w4200Run(struct T3*, uint32_t ticks);
 uint32_t w4200NextEvent(const struct T3*);   // in ticks
 uint8_t* w4200Memory(struct T3*, uint32_t at);
+// Whether reading a register changes nothing
+bool w4200StandsStill(uint32_t at);
 uint32_t w4200Read(struct T3*, uint32_t at);
 void w4200Write(struct T3*, uint32_t at, uint32_t value, uint32_t mask);
 // mx1.c

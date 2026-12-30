@@ -19,12 +19,12 @@ enum { CONTROL_MMU = 1, CONTROL_ALIGN = 2, CONTROL_SYSTEM = 1 << 8, CONTROL_ROM 
 // Stands in the pipeline for code that couldn't be fetched: it faults if it is reached
 enum { NO_CODE = 0xe7f000f0 };
 // The timers' count
-enum { TIMER = 0x40a00010, ZODIAC_TIMER1 = 0x00202010, ZODIAC_TIMER2 = 0x00203010, ZODIAC_SCREEN_STATUS = W4200_AT + 0x1054c };
+enum { TIMER = 0x40a00010, ZODIAC_TIMER1 = 0x00202010, ZODIAC_TIMER2 = 0x00203010 };
 
 // Registers read over and over where the system or a game waits: they are the same for the whole slice, and reading them
 // changes nothing
 static bool standsStill(const struct T3* t3, uint32_t physical) {
-	return t3->zodiac ? physical == ZODIAC_TIMER1 || physical == ZODIAC_TIMER2 || physical == ZODIAC_SCREEN_STATUS : physical == TIMER;
+	return t3->zodiac ? physical == ZODIAC_TIMER1 || physical == ZODIAC_TIMER2 || (physical - W4200_AT < W4200_WINDOW && w4200StandsStill(physical - W4200_AT)) : physical == TIMER;
 }
 
 static void forgetSet(struct T3* t3, struct T3Pages* set) {
@@ -763,8 +763,17 @@ void t3Button(struct T3* t3) {
 }
 
 void t3Run(struct T3* t3, uint32_t ticks) {
+	t3->due = 0;
 	while (ticks) {
-		uint32_t slice = t3NextEvent(t3);
+		if (t3->idle || t3->asleep) {
+			t3ChipCatchUp(t3);
+			t3->due = 0;
+		}
+		if (!t3->due) {
+			t3->due = t3NextEvent(t3);
+			t3->end = t3NextEnd(t3);
+		}
+		uint32_t slice = t3->due - t3->owed;
 		if (slice > ticks) {
 			slice = ticks;
 		}
@@ -778,7 +787,11 @@ void t3Run(struct T3* t3, uint32_t ticks) {
 			}
 			t3CpuRun(t3, (int32_t) slice * T3_PACE);
 		}
-		t3ChipRun(t3, slice);
 		ticks -= slice;
+		t3->owed += slice;
+		if (t3->owed >= t3->due || t3->owed >= t3->end || !ticks) {
+			t3ChipCatchUp(t3);
+			t3->due = 0;
+		}
 	}
 }
