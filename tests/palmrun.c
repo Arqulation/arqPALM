@@ -20,6 +20,7 @@
 //               on the stack (from frame CALLSFROM on; a run of the same call from the same place once)
 //   KEEP=file   its memory: gone on from when it is there, and written at the end, once the program was left
 //   LATER=n     how many seconds have passed since
+//   SPEED=1     how long a frame took: all of them, and in the longest second
 //   STATES=1    saves and loads a state every 10 frames, through a machine filled with other bytes
 #include "palm/keep.h"
 #include "palm/palm.h"
@@ -27,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <zlib.h>
 
 static struct Palm palm;
@@ -242,6 +244,8 @@ int main(int argc, char** argv) {
 	uint8_t* const state = malloc(palmStateSize(&palm));
 	uLong pictures = crc32(0, NULL, 0), sound = pictures, last = 0;
 	int const frames = atoi(argv[2]);
+	double all = 0, second = 0, longest = 0;
+	int slowest = 0;
 	for (int frame = 0; frame < frames; frame++) {
 		giveInput(getenv("INPUT"), frame);
 		if (seenLeft > 0 && frame == (getenv("SEENFROM") ? atoi(getenv("SEENFROM")) : 0)) {
@@ -298,11 +302,24 @@ int main(int argc, char** argv) {
 				return 1;
 			}
 		}
+		struct timespec from, to;
+		clock_gettime(CLOCK_MONOTONIC, &from);
 		palmRunFrame(&palm);
+		clock_gettime(CLOCK_MONOTONIC, &to);
+		double const took = (double) (to.tv_sec - from.tv_sec) * 1e3 + (double) (to.tv_nsec - from.tv_nsec) / 1e6;
+		all += took;
+		second = frame % 60 ? second + took : took;
+		if (second > longest) {
+			longest = second;
+			slowest = frame / 60;
+		}
 		peek(getenv("PEEK"), frame);
 		last = crc32(crc32(0, NULL, 0), (const Bytef*) palm.picture, sizeof(palm.picture));
 		pictures = crc32(pictures, (const Bytef*) &last, sizeof(last));
 		sound = crc32(sound, (const Bytef*) palm.samples, sizeof(palm.samples));
+	}
+	if (getenv("SPEED")) {
+		printf("took %.2f ms a frame, %.2f in second %d\n", all / (frames ? frames : 1), longest / 60, slowest);
 	}
 	if (getenv("CPU")) {
 		palmCpuShow();
