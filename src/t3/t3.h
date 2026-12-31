@@ -360,6 +360,8 @@ uint16_t t3SlotRead(struct T3*, uint32_t at);
 void t3SlotWrite(struct T3*, uint32_t at, uint16_t value);
 // The card itself, for another slot: a command, and whether it did something about it (its answer is in the slot); a byte of data
 bool t3CardCommand(struct T3*, uint8_t number, uint32_t argument);
+// Up to so many of the bytes it sends next at once, never the last of a block (that one is t3CardByte's); NULL for none
+const uint8_t* t3CardRun(struct T3*, uint32_t* size);
 uint8_t t3CardByte(struct T3*);
 // And a byte to it; how many of a block it still waits for, 0 when it waits for none
 void t3CardPut(struct T3*, uint8_t byte);
@@ -405,6 +407,8 @@ uint32_t mx1SoundRate(const struct T3* t3);
 void mx1Pen(struct T3* t3, bool down, int x, int y);
 void mx1NewMemory(struct T3* t3);
 void mx1Reset(struct T3*);
+// Whether reading a register of the unit for the card changes nothing
+bool mx1StandsStill(uint32_t physical);
 uint8_t* mx1Memory(struct T3*, uint32_t physical, bool write);
 uint32_t mx1Read(struct T3*, uint32_t physical, int size);
 void mx1Write(struct T3*, uint32_t physical, uint32_t value, int size);

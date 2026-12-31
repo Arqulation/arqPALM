@@ -298,6 +298,17 @@ static void cardMoves(struct T3* t3) {
 			continue;
 		}
 		while (cardUnit(t3)[CARD_LEFT] && t3->mx1.dma.channel[i].done < count) {
+			// As much at once as lies together: the last byte of a block and of a transfer do more than move
+			uint32_t const to = t3->mx1.dma.channel[i].to + t3->mx1.dma.channel[i].done, page = 0x1000 - (to & 0xfff);
+			uint32_t size = count - t3->mx1.dma.channel[i].done < page ? count - t3->mx1.dma.channel[i].done : page;
+			size = size < cardUnit(t3)[CARD_LEFT] ? size : cardUnit(t3)[CARD_LEFT] - 1;
+			const uint8_t* const run = size > 1 && !cardWrites(t3) ? t3CardRun(t3, &size) : NULL;
+			if (run) {
+				dmaPuts(t3, to, run, size);
+				t3->mx1.dma.channel[i].done += size;
+				cardUnit(t3)[CARD_LEFT] -= size;
+				continue;
+			}
 			uint32_t const done = t3->mx1.dma.channel[i].done++;
 			if (cardWrites(t3)) {
 				const uint8_t* const from = mx1Memory(t3, t3->mx1.dma.channel[i].from + done, false);
@@ -338,6 +349,8 @@ static void cardUnitReset(struct T3* t3) {
 	u[CARD_REVISION] = 0x0390;
 	cardLine(t3);
 }
+
+bool mx1StandsStill(uint32_t physical) { return physical - CARD_UNIT < CARD_WAITING * 4 && physical != CARD_UNIT + CARD_ANSWER * 4 && physical != CARD_UNIT + CARD_BUFFER * 4; }
 
 static uint32_t readCard(struct T3* t3, uint32_t at) {
 	uint32_t* const u = cardUnit(t3);

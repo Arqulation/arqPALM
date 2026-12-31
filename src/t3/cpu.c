@@ -29,7 +29,7 @@ enum { TIMER = 0x40a00010, ZODIAC_TIMER1 = 0x00202010, ZODIAC_TIMER2 = 0x0020301
 // Registers read over and over where the system or a game waits: they are the same for the whole slice, and reading them
 // changes nothing
 static bool standsStill(const struct T3* t3, uint32_t physical) {
-	return t3->zodiac ? physical == ZODIAC_TIMER1 || physical == ZODIAC_TIMER2 || (physical - W4200_AT < W4200_WINDOW && w4200StandsStill(physical - W4200_AT)) : physical == TIMER;
+	return t3->zodiac ? physical == ZODIAC_TIMER1 || physical == ZODIAC_TIMER2 || mx1StandsStill(physical) || (physical - W4200_AT < W4200_WINDOW && w4200StandsStill(physical - W4200_AT)) : physical == TIMER;
 }
 
 // Output pins set and cleared: the T3's system does this thousands of times a frame while it waits

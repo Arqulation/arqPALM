@@ -303,6 +303,19 @@ static void command(struct T3* t3) {
 	s->events |= t3CardCommand(t3, s->command[0] >> 8 & 63, argument) ? ANSWERED : TIMEOUT;
 }
 
+const uint8_t* t3CardRun(struct T3* t3, uint32_t* size) {
+	struct T3Slot* const s = &t3->slot;
+	uint32_t const from = s->address + (s->blockLength - s->left), rest = CARD_BLOCK - from % CARD_BLOCK;
+	const uint8_t* const data = s->left > 1 && !s->registerSize ? palmDiskBlock(&t3->card, from / CARD_BLOCK) : NULL;
+	if (!data) {
+		return NULL;
+	}
+	*size = *size < rest ? *size : rest;
+	*size = *size < s->left - 1u ? *size : s->left - 1u;
+	s->left = (uint16_t) (s->left - *size);
+	return data + from % CARD_BLOCK;
+}
+
 uint8_t t3CardByte(struct T3* t3) {
 	struct T3Slot* const s = &t3->slot;
 	uint8_t byte = 0;
