@@ -77,8 +77,11 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
       |---|---|---|---|
       | m515, two games | 0.8-1.0, 1.5-1.8 | 1.0-1.1, 1.9-2.2 | 6.7-11.8, 13-23 |
       | T3, a light game | 0.4, 0.5 | 0.6, 0.7 | 2.9, 3.2 |
-      | T3, two heavy games | 3.4-3.9, 6.3-7.9 | 3.9-29, 7.8-48 | 29-40, 54-73 |
+      | T3, two heavy games | 3.0-4.0, 5.3-7.7 | 3.9-29, 7.8-48 * | 25-34, 46-69 |
       | Zodiac, a 3D game | 2.0, 3.9 | 6-11, 13-20 | 14-16, 29 |
+
+      \* From before the T3's output pins were set in place, which took 5-14% off these two games on the Retroid Pocket 5
+      and 13-15% off one of them on the RG353M (the other's figures there vary too much to say).
 - [x] The library's games that stop, stay blank or lose their picture on it: 20 of 234, each looked into, and none found to be
       the emulator's doing. Most of them run on the m515. Nine write into the ROM, where the serial number is; four write to
       the first Palms' screen registers; two ask for a drawing call this system lacks; one takes a new bitmap's pixels to
