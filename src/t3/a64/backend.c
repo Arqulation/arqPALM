@@ -441,6 +441,10 @@ struct Compiler {
 	// Whether each instruction's flags are read before being written again
 	bool live[MAX_INSTS];
 	bool flagsLive;
+	// Whether the host's flags are still those in FLAGS, before the instruction being compiled and after it
+	bool same, sameAfter;
+	// Inside a run of instructions with one condition, which was looked at before the first
+	bool inRun;
 	bool thumb;
 	// Where a reading loop goes round again
 	uint8_t* loop;
@@ -502,7 +506,7 @@ static void storeGuestImm(struct Compiler* c, int r, uint32_t value) {
 // Skips the instruction when its condition fails: returns the branch to patch, or NULL.
 static uint8_t* condSkip(struct Compiler* c, int cond) {
 	struct Emitter* e = &c->e;
-	if (cond == COND_AL) {
+	if (cond == COND_AL || c->inRun) {
 		return NULL;
 	}
 	if (cond == 0xF) {
@@ -512,7 +516,10 @@ static uint8_t* condSkip(struct Compiler* c, int cond) {
 		static const int bit[4] = { BIT_Z, BIT_C, BIT_N, BIT_V };
 		return (cond & 1) ? aTbnz(e, FLAGS, bit[cond >> 1], NULL) : aTbz(e, FLAGS, bit[cond >> 1], NULL);
 	}
-	aMsrNzcv(e, FLAGS);
+	if (!c->same) {
+		aMsrNzcv(e, FLAGS);
+		c->same = true;
+	}
 	return aBcond(e, cond ^ 1, NULL);
 }
 
@@ -635,20 +642,79 @@ static void interworkW0(struct Compiler* c) {
 	aB(e, c->jc->dispatch);
 }
 
+// An operation with a constant that AArch64 has in the instruction itself, all but the flags; false when it hasn't
+static bool aluConstant(struct Compiler* c, const struct Inst* in, bool pack) {
+	struct Emitter* const e = &c->e;
+	if (!in->op2.isImm || in->rd == 15) {
+		return false;
+	}
+	uint32_t const value = in->op2.imm;
+	int const op = in->op;
+	int const d = isTest(op) ? (isLogical(op) ? 16 : ZR) : hostReg[in->rd];
+	switch (op) {
+	case ALU_MOV:
+	case ALU_MVN:
+		aMovImm(e, d, op == ALU_MOV ? value : ~value);
+		return true;
+	case ALU_ADD:
+	case ALU_CMN:
+	case ALU_SUB:
+	case ALU_CMP: {
+		if (value >= 0x1000 && ((value & 0xFFF) || value >= 0x1000000)) {
+			return false;
+		}
+		bool const add = op == ALU_ADD || op == ALU_CMN;
+		aDpImm(e, add ? (pack ? A_ADDS_IMM : A_ADD_IMM) : (pack ? A_SUBS_IMM : A_SUB_IMM), d, guest(c, in->rn, 2, in), value);
+		return true;
+	}
+	case ALU_AND:
+	case ALU_TST:
+		return aLogicImm(e, A_AND_IMM, d, guest(c, in->rn, 2, in), value);
+	case ALU_BIC:
+		return aLogicImm(e, A_AND_IMM, d, guest(c, in->rn, 2, in), ~value);
+	case ALU_ORR:
+		return aLogicImm(e, A_ORR_IMM, d, guest(c, in->rn, 2, in), value);
+	case ALU_EOR:
+	case ALU_TEQ:
+		return aLogicImm(e, A_EOR_IMM, d, guest(c, in->rn, 2, in), value);
+	default:
+		return false;
+	}
+}
+
 static void emitAlu(struct Compiler* c, const struct Inst* in) {
 	struct Emitter* e = &c->e;
 	int const op = in->op;
 	bool const logical = isLogical(op);
 	bool const pack = in->setFlags && c->flagsLive;
 	int const carry = shifterCarry(in);
+	if (isTest(op) && !pack) {
+		c->sameAfter = c->same;
+		return;
+	}
 	if (in->rd == 15) {
 		flush(c);
 	}
 	uint8_t* skip = condSkip(c, in->cond);
+	if (!pack && !shiftsByReg(in)) {
+		c->sameAfter = c->same;
+	}
 	bool const swapped = op == ALU_RSB || op == ALU_RSC;
 	bool const withCarry = op == ALU_ADC || op == ALU_SBC || op == ALU_RSC;
 	// AArch64 takes a constant shift on the second operand but for ADC/SBC, and ROR only for the
 	// logical operations.
+	if (aluConstant(c, in, pack)) {
+		if (pack && logical) {
+			logicalFlags(c, isTest(op) ? 16 : hostReg[in->rd], false, carry);
+		} else if (pack) {
+			aMrsNzcv(e, FLAGS);
+			c->sameAfter = !skip && !c->inRun;
+		}
+		if (skip) {
+			patchHere(e, skip);
+		}
+		return;
+	}
 	struct Operand2 m = shifter(c, in, pack && logical && carry == CARRY_REG, !swapped && !withCarry, logical);
 	int const n = op == ALU_MOV || op == ALU_MVN ? ZR : guest(c, in->rn, 2, in);
 	// The result's register; TST and TEQ need theirs for the flags.
@@ -657,7 +723,7 @@ static void emitAlu(struct Compiler* c, const struct Inst* in) {
 		d = logical ? 16 : ZR;
 	}
 	bool const s = pack && !logical;
-	if (withCarry) {
+	if (withCarry && (!c->same || shiftsByReg(in))) {
 		aMsrNzcv(e, FLAGS);
 	}
 	switch (op) {
@@ -702,6 +768,7 @@ static void emitAlu(struct Compiler* c, const struct Inst* in) {
 	}
 	if (s) {
 		aMrsNzcv(e, FLAGS);
+		c->sameAfter = !skip && !c->inRun;
 	} else if (pack) {
 		logicalFlags(c, d, false, carry);
 	}
@@ -1183,6 +1250,27 @@ static void emitBranch(struct Compiler* c, const struct Inst* in, const struct I
 	}
 }
 
+// Whether an instruction may stand in a run of one condition: compiled, changing no flags and staying in the block
+static bool runs(const struct Inst* in) {
+	if (in->cond == COND_AL || in->cond == 0xF) {
+		return false;
+	}
+	switch (in->kind) {
+	case I_ALU:
+		return aluCompiles(in) && !in->setFlags && !isTest(in->op) && in->rd != 15;
+	case I_MEM:
+		return memCompiles(in) && !(in->load && in->rd == 15);
+	case I_BLOCK:
+		return blockCompiles(in) && !(in->load && (in->list & 0x8000));
+	case I_MUL:
+		return mulCompiles(in) && !in->setFlags;
+	case I_MULL:
+		return mullCompiles(in) && !in->setFlags;
+	default:
+		return false;
+	}
+}
+
 bool backendCompile(struct T3Jit* jit, int core, struct Block* block, const struct Inst* insts, struct JitLink* links, int* linkCount) {
 	struct Compiler compiler = { .jit = jit, .jc = &jit->core[core], .core = core, .block = block, .links = links, .linkCount = linkCount, .thumb = block->key & 1 };
 	struct Compiler* const c = &compiler;
@@ -1192,7 +1280,7 @@ bool backendCompile(struct T3Jit* jit, int core, struct Block* block, const stru
 	uint32_t const r15 = (block->key & ~1u) + (c->thumb ? 2 : 4);
 	e->start = jit->codeNext;
 	e->p = jit->codeNext;
-	e->end = jit->codeNext + BLOCK_ROOM;
+	e->end = jit->codeNext + BLOCK_ROOM / 2;
 	*linkCount = 0;
 	block->entry = e->p;
 	if (block->isIdle) {
@@ -1206,10 +1294,23 @@ bool backendCompile(struct T3Jit* jit, int core, struct Block* block, const stru
 	liveFlags(core, insts, count, c->live);
 	bool ended = false;
 	const struct Inst* bl1 = NULL;
+	uint8_t* run = NULL;
 	for (int i = 0; i < count && !ended; ++i) {
 		const struct Inst* const in = &insts[i];
 		++c->pending;
 		c->flagsLive = c->live[i];
+		c->same = c->sameAfter;
+		c->sameAfter = false;
+		bool const inRun = runs(in);
+		if (run && !(inRun && in->cond == insts[i - 1].cond)) {
+			patchHere(e, run);
+			run = NULL;
+			c->same = c->inRun = false;
+		}
+		if (!run && inRun && i + 1 < count && runs(&insts[i + 1]) && insts[i + 1].cond == in->cond) {
+			run = condSkip(c, in->cond);
+			c->inRun = true;
+		}
 		const struct Inst* const before = bl1;
 		bl1 = NULL;
 		bool compiled = true;
@@ -1297,10 +1398,15 @@ bool backendCompile(struct T3Jit* jit, int core, struct Block* block, const stru
 			ended = emitInterpret(c, in);
 		}
 	}
+	if (run) {
+		patchHere(e, run);
+	}
 	if (!ended) {
 		goOn(c, insts[count - 1].address + (c->thumb ? 2 : 4), c->thumb);
 	}
-	// Cold code: the stubs, one for each r15 and routine
+	// The stubs, one for each r15 and routine: those that leave to a shared routine in the cold place
+	struct Emitter coldEmitter = { .start = jit->coldNext, .p = jit->coldNext, .end = jit->coldEnd };
+	struct Emitter* const cold = &coldEmitter;
 	for (int i = 0; i < c->stubCount; ++i) {
 		struct Stub* const s = &c->stubs[i];
 		uint8_t* const site = s->site;
@@ -1311,11 +1417,11 @@ bool backendCompile(struct T3Jit* jit, int core, struct Block* block, const stru
 		if (j < i) {
 			s->site = c->stubs[j].site;
 		} else {
-			s->site = e->p;
+			s->site = s->to ? cold->p : e->p;
 			if (s->to) {
-				aMovImm(e, 16, s->r15);
-				aStr(e, 16, T3_REG, regOffset(15));
-				aB(e, s->to);
+				aMovImm(cold, 16, s->r15);
+				aStr(cold, 16, T3_REG, regOffset(15));
+				aB(cold, s->to);
 			} else {
 				aBl(e, c->jc->bail);
 				jitAddSite(jit, e->p, s->r15, (unsigned) s->before);
@@ -1325,15 +1431,17 @@ bool backendCompile(struct T3Jit* jit, int core, struct Block* block, const stru
 			patchBranch(site, s->site);
 		}
 	}
-	block->leave = e->p;
-	aMovImm(e, 16, r15);
-	aStr(e, 16, T3_REG, regOffset(15));
-	aB(e, c->jc->look);
-	if (e->p > e->end) {
+	block->leave = cold->p;
+	aMovImm(cold, 16, r15);
+	aStr(cold, 16, T3_REG, regOffset(15));
+	aB(cold, c->jc->look);
+	if (e->p > e->end || cold->p > cold->end) {
 		jit->siteCount = siteCount;
 		return false;
 	}
 	flushCode(e->start, e->p);
+	flushCode(cold->start, cold->p);
+	jit->coldNext = cold->p;
 	jit->codeNext = (uint8_t*) (((uintptr_t) e->p + 15) & ~(uintptr_t) 15);
 	return true;
 }

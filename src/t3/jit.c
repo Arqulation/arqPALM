@@ -169,6 +169,7 @@ void t3JitFlush(struct T3* t3) {
 	j->mapCount = 0;
 	++j->mapsAt;
 	j->codeNext = j->codeStart;
+	j->coldNext = NULL;
 }
 
 void t3JitRemap(struct T3* t3) {
@@ -395,8 +396,29 @@ static bool readingLoop(const struct Inst* insts, int count, uint32_t address, u
 	return loads;
 }
 
-static bool full(const struct T3Jit* j, const struct JitCore* c) {
-	return c->blockCount == MAX_BLOCKS || j->codeNext + BLOCK_ROOM > j->codeEnd || c->linksUsed > (1u << JIT_TABLE_BITS) / 2 || j->siteCount + 8 * MAX_INSTS > MAX_SITES;
+// Whether another block fits in the code memory; goes on to the next chunk of it where there are chunks
+static bool room(struct T3Jit* j) {
+#if defined(T3_NATIVE) && defined(__aarch64__)
+	if (j->native) {
+		if (!j->coldNext || j->codeNext + BLOCK_ROOM / 2 > j->coldStart || j->coldNext + COLD_ROOM > j->coldEnd) {
+			uint8_t* const chunk = j->coldNext ? j->coldEnd : j->code;
+			if (chunk + CHUNK_SIZE > j->codeEnd) {
+				return false;
+			}
+			if (j->coldNext) {
+				j->codeNext = chunk;
+			}
+			j->coldEnd = chunk + CHUNK_SIZE;
+			j->coldStart = j->coldNext = j->coldEnd - COLD_SIZE;
+		}
+		return true;
+	}
+#endif
+	return j->codeNext + BLOCK_ROOM <= j->codeEnd;
+}
+
+static bool full(struct T3Jit* j, const struct JitCore* c) {
+	return c->blockCount == MAX_BLOCKS || !room(j) || c->linksUsed > (1u << JIT_TABLE_BITS) / 2 || j->siteCount + 8 * MAX_INSTS > MAX_SITES;
 }
 
 // NULL where code isn't in plain memory
@@ -409,6 +431,7 @@ static struct Block* compile(struct T3* t3, int core, uint32_t address, bool thu
 	}
 	if (full(j, c)) {
 		t3JitFlush(t3);
+		room(j);
 	}
 	if (!addMap(j, address & ~0xfffu, core, host)) {
 		return NULL;

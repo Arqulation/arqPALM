@@ -22,6 +22,9 @@ enum {
 	// left, the code memory is emptied
 	CODE_SIZE = 32 << 20,
 	BLOCK_ROOM = 64 << 10,
+	CHUNK_SIZE = 512 << 10,
+	COLD_SIZE = 224 << 10,
+	COLD_ROOM = 8 << 10,
 	MAX_LINKS = 4,
 	JIT_TABLE_BITS = 16,
 	RAM_PAGES = T3_RAM_SIZE >> 12,
@@ -144,6 +147,12 @@ struct T3Jit {
 	uint8_t* codeStart;
 	uint8_t* codeNext;
 	uint8_t* codeEnd;
+	// ARM64's blocks have their ways out, which hardly ever run, in a place of their own: the small caches then hold more of
+	// what does run. Branches there reach a megabyte, so the code memory is used by chunks, each with such a place at its end.
+	// Where the next goes, and the place's bounds; NULL before the first chunk
+	uint8_t* coldNext;
+	uint8_t* coldStart;
+	uint8_t* coldEnd;
 	// The way in from C: runs compiled code from entry until it leaves, and says why
 	uint32_t (*enter)(struct T3*, const uint8_t* entry);
 	struct JitCore core[2];
