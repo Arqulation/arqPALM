@@ -5,7 +5,7 @@ It runs fourteen machines with their own system, puts a game in and starts it:
 
 - in colour: Palm m515, m505, m130 and IIIc;
 - in grey: Palm Vx, V, m100 and III, Handspring Visor, PalmPilot Professional and Personal, Pilot 1000 and 5000;
-- with an ARM processor and Palm OS 5: Palm Tungsten T3. It is new here. It is quick on ARM (64-bit and 32-bit) and x86-64
+- with an ARM processor and Palm OS 5: Palm Tungsten T3. It is quick on ARM (64-bit and 32-bit) and x86-64
   hosts, which have a recompiler for it; on others, or where no code may be made, it needs a faster device;
 - the Tapwave Zodiac, a console with Palm OS 5 and a stick.
 

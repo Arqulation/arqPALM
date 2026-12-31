@@ -69,19 +69,22 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] Where there is no recompiler, or the host lets no code be made: blocks as rows of operations that C runs, found, linked and
       dropped as compiled ones are. `PALM_JIT=0` picks them, `PALM_JIT=step` the interpreter alone; `cputest` holds the three
       against each other
-- [ ] Its speed measured on every handheld. Left: the Retroid Pocket Nova, and the RG353M and the Classic with nothing else
-      running on them. Milliseconds a frame through the core, on average, and with one frame of run-ahead (16.7 is full
-      speed; the RG353M and the Classic had other work at the time, so theirs are upper bounds):
+- [x] Its speed measured on every handheld. Milliseconds a frame through the core, on average, and with one frame of run-ahead
+      (16.7 is full speed). The Nova's and the Classic's are of their small cores; the RG353M had other work beside it:
 
-      | | Retroid Pocket 5 | Retroid Pocket Classic | RG353M |
+      | | Retroid Pocket Nova | Retroid Pocket Classic | RG353M |
       |---|---|---|---|
-      | m515, two games | 0.8-1.0, 1.5-1.8 | 1.0-1.1, 1.9-2.2 | 6.7-11.8, 13-23 |
-      | T3, a light game | 0.4, 0.5 | 0.6, 0.7 | 2.9, 3.2 |
-      | T3, two heavy games | 3.0-4.0, 5.3-7.7 | 3.9-29, 7.8-48 * | 25-34, 46-69 |
-      | Zodiac, a 3D game | 2.0, 3.9 | 6-11, 13-20 | 14-16, 29 |
+      | m515, two games | 3.4-3.5, 6.4-8.4 | 4.9-5.9, 9.7-16.7 | 7.2, 14 |
+      | T3, a light game | 1.5, 1.5 | 2.3, 2.7 | 2.9, 3.2 |
+      | T3, two heavier games | 2.5-4.0, 3.7-7.3 | 4.2-7.2, 6.6-13 | 6.1-10.7, 9.7-20 |
+      | Zodiac, a 3D game | 5.3-5.6, 11 | 9.7-9.8, 21 | 10.6, 22 |
 
-      \* From before the T3's output pins were set in place, which took 5-14% off these two games on the Retroid Pocket 5
-      and 13-15% off one of them on the RG353M (the other's figures there vary too much to say).
+      Without the core, on an RG353M with nothing else on it, before this round of work and after: the 3D game 11.6 and 8.9,
+      two more Zodiac games in play 13.1 and 9.3, 16.0 and 11.2, and T3 games 24.4 and 8.4, 20.7 and 4.7, 13.1 and 10.0
+- [x] A program that waits by asking for its next event over and over rests between, as long as it draws nothing. It used
+      to take all the processor there is
+- [ ] An older game that redraws without a pause takes all the time there is: 25 ms a frame on the RG353M, where the m515
+      plays it at full speed
 - [x] The library's games that stop, stay blank or lose their picture on it: 20 of 234, each looked into, and none found to be
       the emulator's doing. Most of them run on the m515. Nine write into the ROM, where the serial number is; four write to
       the first Palms' screen registers; two ask for a drawing call this system lacks; one takes a new bitmap's pixels to
