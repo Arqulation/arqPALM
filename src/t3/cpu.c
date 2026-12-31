@@ -5,6 +5,7 @@
 #include "t3.h"
 
 #include "jit.h"
+#include "large.h"
 #include "jit-internal.h"
 
 #include <setjmp.h>
@@ -790,13 +791,13 @@ uint32_t t3Peek(struct T3* t3, uint32_t address, int size) {
 }
 
 struct T3* t3Create(const uint8_t* rom, size_t size) {
-	struct T3* const t3 = calloc(1, sizeof(*t3));
+	struct T3* const t3 = t3LargeNew(sizeof(*t3), false);
 	if (!t3 || (size != T3_ROM_SIZE && size != ZODIAC_ROM_SIZE)) {
-		free(t3);
+		t3LargeFree(t3, sizeof(*t3));
 		return NULL;
 	}
-	t3->rom = malloc(T3_ROM_SIZE);
-	t3->ram = calloc(1, T3_RAM_SIZE);
+	t3->rom = t3LargeNew(T3_ROM_SIZE, false);
+	t3->ram = t3LargeNew(T3_RAM_SIZE, false);
 	t3->decoded = calloc(T3_DECODED, sizeof(struct Inst));
 	if (!t3->rom || !t3->ram || !t3->decoded) {
 		t3Destroy(t3);
@@ -826,10 +827,10 @@ void t3Destroy(struct T3* t3) {
 	if (t3) {
 		palmDiskClose(&t3->card);
 		t3JitDestroy(t3);
-		free(t3->rom);
-		free(t3->ram);
+		t3LargeFree(t3->rom, T3_ROM_SIZE);
+		t3LargeFree(t3->ram, T3_RAM_SIZE);
 		free(t3->decoded);
-		free(t3);
+		t3LargeFree(t3, sizeof(*t3));
 	}
 }
 

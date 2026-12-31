@@ -3,13 +3,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "jit-internal.h"
+#include "large.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef T3_NATIVE
-#include <sys/mman.h>
-#endif
 #include <unistd.h>
 
 // Blocks: from an address to the first instruction that leaves it, or that the interpreter always runs, and never past the
@@ -50,7 +48,7 @@ static void patchJump(const struct T3Jit* j, uint8_t* site, const void* target) 
 static void freeCode(struct T3Jit* j) {
 #ifdef T3_NATIVE
 	if (j->native) {
-		munmap(j->code, CODE_SIZE);
+		t3LargeFree(j->code, CODE_SIZE);
 		j->code = NULL;
 	}
 #endif
@@ -59,12 +57,14 @@ static void freeCode(struct T3Jit* j) {
 	j->native = false;
 }
 
+enum { ENTRIES_SIZE = 2 * sizeof(struct JitEntry) << JIT_TABLE_BITS };   // both cores'
+
 // The memory for code, and a backend that can use it
 static bool startCode(struct T3Jit* j, bool native) {
 #ifdef T3_NATIVE
 	if (native) {
-		void* const code = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (code != MAP_FAILED) {
+		void* const code = t3LargeNew(CODE_SIZE, true);
+		if (code) {
 			j->code = code;
 			j->codeEnd = j->code + CODE_SIZE;
 			j->native = true;
@@ -97,8 +97,8 @@ bool t3JitCreate(struct T3* t3) {
 		struct JitCore* const c = &j->core[i];
 		c->blocks = calloc(MAX_BLOCKS, sizeof(*c->blocks));
 		c->links = calloc(1u << JIT_TABLE_BITS, sizeof(*c->links));
-		c->entries = calloc(1u << JIT_TABLE_BITS, sizeof(*c->entries));
-		all = all && c->blocks && c->links && c->entries;
+		c->entries = i ? j->core[0].entries + (1u << JIT_TABLE_BITS) : t3LargeNew(ENTRIES_SIZE, false);
+		all = all && c->blocks && c->links && j->core[0].entries;
 	}
 	const char* const wanted = getenv("PALM_PERFMAP");
 	if (wanted && !perfMap) {
@@ -134,11 +134,11 @@ void t3JitDestroy(struct T3* t3) {
 		}
 		free(c->blocks);
 		free(c->links);
-		free(c->entries);
 	}
 	for (int p = 0; p < RAM_PAGES; ++p) {
 		free(j->pages[p].list);
 	}
+	t3LargeFree(j->core[0].entries, ENTRIES_SIZE);
 	free(j->sites);
 	free(j->maps);
 	free(j);
