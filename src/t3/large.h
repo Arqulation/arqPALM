@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#ifdef __linux__
+#if defined(__linux__) || defined(T3_NATIVE)
 #include <sys/mman.h>
 
 enum { T3_LARGE = 2 << 20 };
