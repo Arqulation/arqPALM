@@ -57,6 +57,7 @@ static inline void drop(const struct T3* t3, struct T3Pages* set, unsigned index
 }
 
 static void usePages(struct T3* t3, int set) {
+	t3->stillAt = NO_STILL;
 	t3->pages = &t3->pageSets[set];
 	t3->flat = T3_FLAT ? t3->flatAll + (size_t) set * 4 * T3_FLAT_PAGES : NULL;
 }
@@ -421,20 +422,30 @@ static inline uint32_t extended(uint32_t value, uint32_t size, uint32_t isSigned
 	return !isSigned ? value : size == 1 ? (uint32_t) (int8_t) value : (uint32_t) (int16_t) value;
 }
 
+static uint32_t readStill(struct T3* t3, uint32_t address, bool p, uint32_t physical) {
+	uint32_t const value = t3ChipRead(t3, physical, 4);
+	t3->stillAt = (uint64_t) p << 32 | address;
+	t3->stillValue = value;
+	return value;
+}
+
 uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSigned) {
 	uint32_t physical, status;
 	if (address & (size - 1)) {
 		return 0;
 	}
+	bool const p = privileged(t3);
+	if (t3->stillAt == ((uint64_t) p << 32 | address) && size == 4) {
+		return 1ull << 32 | t3->stillValue;
+	}
 	const struct T3Page* const kept = secondPage(t3, address, false);
 	if (kept) {
 		return 1ull << 32 | extended(loadHost(kept->host + address, (int) size), size, isSigned);
 	}
-	bool const p = privileged(t3);
 	if (size == 4 && t3->pages->still[p].tag == (address & ~1023u)) {
 		physical = t3->pages->still[p].physical | (address & 1023);
 		if (standsStill(t3, physical)) {
-			return 1ull << 32 | t3ChipRead(t3, physical, 4);
+			return 1ull << 32 | readStill(t3, address, p, physical);
 		}
 	}
 	if (!t3Translate(t3, address, false, p, &physical, &status)) {
@@ -443,7 +454,7 @@ uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSi
 	if (size == 4 && standsStill(t3, physical)) {
 		t3->pages->still[p].tag = address & ~1023u;   // (rights are for a KB at least)
 		t3->pages->still[p].physical = physical & ~1023u;
-		return 1ull << 32 | t3ChipRead(t3, physical, 4);
+		return 1ull << 32 | readStill(t3, address, p, physical);
 	}
 	const uint8_t* const host = t3Memory(t3, physical, false);
 	if (!host) {
@@ -838,6 +849,7 @@ void t3CpuRun(struct T3* t3, int32_t instructions) {
 	uint32_t before[16];
 	int32_t volatile steps = 0;
 	t3->fault = &fault;
+	t3->stillAt = NO_STILL;
 	t3->left = instructions;
 	if (setjmp(fault)) {
 		// A load or store that wasn't let through: its registers are as they were

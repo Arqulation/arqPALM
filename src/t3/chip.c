@@ -723,6 +723,7 @@ static void writeUnit(struct T3* t3, uint32_t at, uint32_t value) {
 }
 
 uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
+	t3->stillAt = NO_STILL;
 	t3ChipCatchUp(t3);
 	if (t3->zodiac) {
 		return mx1Read(t3, physical, size);
@@ -739,6 +740,7 @@ uint32_t t3ChipRead(struct T3* t3, uint32_t physical, int size) {
 }
 
 void t3ChipWrite(struct T3* t3, uint32_t physical, uint32_t value, int size) {
+	t3->stillAt = NO_STILL;
 	t3ChipCatchUp(t3);
 	t3->due = 0;   // (it may change what comes next)
 	if (t3->zodiac) {

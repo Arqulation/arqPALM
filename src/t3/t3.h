@@ -238,6 +238,7 @@ struct T3Rest {
 	bool drawn;          // the picture was written to since `screen` was last looked over
 };
 
+#define NO_STILL UINT64_MAX
 struct T3 {
 	// What compiled code uses comes first, in reach of its loads and stores
 	struct T3Cpu cpu;
@@ -271,6 +272,10 @@ struct T3 {
 	struct T3Pages pageSets[T3_PAGE_SETS];
 	int nextSet;
 	uint8_t** flatAll;
+	// The register that stands still (cpu.c) read last in this slice, its address and rights in one, and what it was.
+	// Any other access to a register forgets it
+	uint64_t stillAt;
+	uint32_t stillValue;
 	struct T3Page code;
 	bool codePrivileged;
 	void* fault;
