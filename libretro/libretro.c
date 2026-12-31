@@ -343,7 +343,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device) { (void) p
 void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqPALM";
-	info->library_version = "0.1";
+	info->library_version = "1.0";
 	info->valid_extensions = "prc|pdb|pqa|bin|img|zip";
 	info->need_fullpath = false;
 	info->block_extract = true;   // (a zip's files belong together)

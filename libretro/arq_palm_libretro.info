@@ -6,7 +6,7 @@ corename = "arqPALM"
 supported_extensions = "prc|pdb|pqa|bin|img|zip"
 license = "GPL-2.0-or-later"
 permissions = ""
-display_version = "0.1"
+display_version = "1.0"
 
 # Hardware Information
 manufacturer = "Palm"
