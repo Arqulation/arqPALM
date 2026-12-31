@@ -201,7 +201,8 @@ static void emitDispatch(struct Emitter* e, const struct JitCore* jc, const uint
 static uint8_t* findPage(struct Emitter* e, int size, bool write) {
 	unsigned const table = write ? sizeof(struct T3Page) : 0;
 	aLogicImm(e, A_AND_IMM, 16, 0, 0xfffff000u | (uint32_t) (size - 1));
-	aUbfx(e, 17, 0, 12, (unsigned) __builtin_ctz(T3_TLB));
+	aDp(e, A_EOR, 17, 0, 0, S_LSR, 8);   // (T3_PLACE)
+	aUbfx(e, 17, 17, 12, (unsigned) __builtin_ctz(T3_TLB));
 	aDp(e, A_ADD | W64, 17, PAGES, 17, S_LSL, 5);
 	aLdrX(e, 8, 17, table + offsetof(struct T3Page, tag));
 	aDp(e, A_SUBS | W64, ZR, 8, 16, S_LSL, 0);

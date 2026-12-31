@@ -164,7 +164,9 @@ static void emitDispatch(struct Emitter* e, const struct JitCore* jc) {
 // for an address that isn't a multiple of size). Changes rdx
 static uint8_t* findPage(struct Emitter* e, int core, int size, bool write) {
 	int32_t const table = (int32_t) (((size_t) core * 2 * T3_TLB + write) * sizeof(struct T3Page));
-	xMovRR(e, 4, RAX, RCX);
+	xMovRR(e, 4, RAX, RCX);   // (T3_PLACE)
+	xShiftI(e, X_SHR, 4, R(RAX), 8);
+	xAluRR(e, X_XOR, 4, R(RAX), RCX);
 	xShiftI(e, X_SHR, 4, R(RAX), 12);
 	xAluI(e, X_AND, 4, R(RAX), T3_TLB - 1);
 	xShiftI(e, X_SHL, 4, R(RAX), 5);

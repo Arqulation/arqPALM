@@ -169,7 +169,8 @@ static uint8_t* findPage(struct Emitter* e, int core, int size, bool write) {
 	uint32_t const table = (uint32_t) ((size_t) core * 2 * T3_TLB * sizeof(struct T3Page));
 	_Static_assert(T3_TLB == 1 << 11 && sizeof(struct T3Page) == 16, "the bits of the address that pick an entry");
 	ldrF(e, R2, offsetof(struct T3, pages));
-	aUbfx(e, R12, R0, 12, 11);
+	aDpR(e, C_AL, D_EOR, false, R12, R0, R0, S_LSR, 8);   // (T3_PLACE)
+	aUbfx(e, R12, R12, 12, 11);
 	aDpR(e, C_AL, D_ADD, false, R2, R2, R12, S_LSL, 5);
 	if (table) {
 		aDpI(e, C_AL, D_ADD, false, R2, R2, table);

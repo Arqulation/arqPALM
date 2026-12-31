@@ -23,7 +23,7 @@ static inline int coreNow(const struct T3* t3) { return (t3->cpu.cpsr & 0x1f) !=
 #define OPS_PAGE struct T3Page
 #define OPS_ROW PageRows
 #define OPS_ROWS(t3) ((t3)->pages->page[coreNow(t3)])
-#define OPS_PLACE(rows, at, write) (&(rows)[(at) >> 12 & (T3_TLB - 1)][write])
+#define OPS_PLACE(rows, at, write) (&(rows)[T3_PLACE(at)][write])
 #define OPS_LOAD t3JitLoad
 #define OPS_STORE t3JitStore
 #define OPS_PROBE t3JitProbe

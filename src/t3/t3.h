@@ -196,6 +196,8 @@ struct T3Page {
 };
 
 enum { T3_PAGE_SETS = 4, T3_TAKEN = 256, T3_PLACES = 8 };
+// Where a page goes in these: the machine's memories lie 256 MB apart, so the address's upper bits count too
+#define T3_PLACE(address) (((address) ^ (address) >> 8) >> 12 & (T3_TLB - 1))
 struct T3Pages {
 	// [privileged][by the address][writing]. (The system uses pages 2 MB apart by turns: they need places of their own)
 	struct T3Page page[2][T3_TLB][2];
