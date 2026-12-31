@@ -58,6 +58,9 @@ static void andImm(struct Emitter* e, int rd, int rn, uint32_t value, int tmp) {
 	}
 }
 
+// The size of one of the tables of pages (T3_FLAT)
+enum { FLAT_TABLE = T3_FLAT_PAGES * 8, L_SCALED = 1 << 12 };   // (and a register-offset access whose offset counts in its own size)
+
 // CBZ on 64 bits.
 static uint8_t* cbzX(struct Emitter* e, int rt, const void* target) {
 	uint8_t* site = emitSite(e, 0xB4000000 | rt);
@@ -125,9 +128,10 @@ static void emitReload(struct Emitter* e, int core) {
 	}
 	aLdr(e, hostReg[14], 16, 56);
 	aLdr(e, LEFT, T3_REG, offsetof(struct T3, left));
-	aLdrX(e, PAGES, T3_REG, offsetof(struct T3, pages));
+	aLdrX(e, PAGES, T3_REG, offsetof(struct T3, flat));
 	if (core) {
-		aAddImmX(e, PAGES, PAGES, 2 * T3_TLB * sizeof(struct T3Page));
+		aAddImmX(e, PAGES, PAGES, FLAT_TABLE);
+		aAddImmX(e, PAGES, PAGES, FLAT_TABLE);
 	}
 	emitFlagsIn(e);
 	aRet(e);
@@ -196,19 +200,29 @@ static void emitDispatch(struct Emitter* e, const struct JitCore* jc, const uint
 	aB(e, jc->look);
 }
 
-// x8 = the host's page for the address in w0, less its own, when it is one last used; returns the branch taken when not (also
-// for an address that isn't a multiple of size). Changes x16 and x17
-static uint8_t* findPage(struct Emitter* e, int size, bool write) {
-	unsigned const table = write ? sizeof(struct T3Page) : 0;
-	aLogicImm(e, A_AND_IMM, 16, 0, 0xfffff000u | (uint32_t) (size - 1));
-	aDp(e, A_EOR, 17, 0, 0, S_LSR, 8);   // (T3_PLACE)
-	aUbfx(e, 17, 17, 12, (unsigned) __builtin_ctz(T3_TLB));
-	aDp(e, A_ADD | W64, 17, PAGES, 17, S_LSL, 5);
-	aLdrX(e, 8, 17, table + offsetof(struct T3Page, tag));
-	aDp(e, A_SUBS | W64, ZR, 8, 16, S_LSL, 0);
-	uint8_t* const other = aBcond(e, C_NE, NULL);
-	aLdrX(e, 8, 17, table + offsetof(struct T3Page, host));
-	return other;
+// x8 = the host's page for the address in w0, less its own, when it is one last used; other[] has the branches taken when not,
+// and for an address that isn't a multiple of size. Changes x17
+static void findPage(struct Emitter* e, int size, bool write, uint8_t* other[2]) {
+	int base = PAGES;
+	if (write) {
+		aAddImmX(e, 8, PAGES, FLAT_TABLE);
+		base = 8;
+	}
+	aLsrImm(e, 17, 0, 12);
+	aLdst(e, L_LDRX, 8, base, 17, L_UXTW | L_SCALED);
+	other[1] = NULL;
+	if (size > 1) {
+		aLogicImm(e, A_ANDS_IMM, ZR, 0, (uint32_t) (size - 1));
+		other[1] = aBcond(e, C_NE, NULL);
+	}
+	other[0] = cbzX(e, 8, NULL);
+}
+
+static void patchOther(struct Emitter* e, uint8_t* const other[2]) {
+	patchHere(e, other[0]);
+	if (other[1]) {
+		patchHere(e, other[1]);
+	}
 }
 
 // Around a call of C: the registers it may change
@@ -231,11 +245,12 @@ static void backRegisters(struct Emitter* e) {
 static void emitMemRoutine(struct Emitter* e, const struct JitCore* jc, int kind, const uint64_t* literals) {
 	int const size = accessSize(kind);
 	bool const store = isStore(kind);
-	uint8_t* const other = findPage(e, size, store);
+	uint8_t* other[2];
+	findPage(e, size, store, other);
 	static const uint32_t ops[MEM_KINDS] = { L_LDR, L_LDRH, L_LDRB, L_LDRSB, L_LDRSH, L_STR, L_STRH, L_STRB };
 	aLdst(e, ops[kind], store ? 1 : 0, 8, 0, L_UXTW);
 	aRet(e);
-	patchHere(e, other);
+	patchOther(e, other);
 	keepRegisters(e);
 	if (store) {
 		aMov(e, 2, 1);
@@ -260,10 +275,11 @@ static void emitMemRoutine(struct Emitter* e, const struct JitCore* jc, int kind
 
 // x0 = the host's page for the address in w0, less its own; keeps w2-w6
 static void emitProbe(struct Emitter* e, const struct JitCore* jc, bool write, const uint64_t* literals) {
-	uint8_t* const other = findPage(e, 1, write);
+	uint8_t* other[2];
+	findPage(e, 1, write, other);
 	aMovX(e, 0, 8);
 	aRet(e);
-	patchHere(e, other);
+	patchOther(e, other);
 	keepRegisters(e);
 	aMov(e, 1, 0);
 	aMovX(e, 0, T3_REG);

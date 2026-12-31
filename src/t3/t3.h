@@ -198,6 +198,14 @@ struct T3Page {
 enum { T3_PAGE_SETS = 4, T3_TAKEN = 256, T3_PLACES = 8 };
 // Where a page goes in these: the machine's memories lie 256 MB apart, so the address's upper bits count too
 #define T3_PLACE(address) (((address) ^ (address) >> 8) >> 12 & (T3_TLB - 1))
+// ARM64's compiled code has them a second time, as host less address or NULL, in tables with a place for every page there is:
+// [privileged][writing][its number]. Most of that is never touched, so it takes no memory
+#if defined(T3_NATIVE) && defined(__aarch64__)
+#define T3_FLAT 1
+#else
+#define T3_FLAT 0
+#endif
+enum { T3_FLAT_PAGES = 1 << 20 };
 struct T3Pages {
 	// [privileged][by the address][writing]. (The system uses pages 2 MB apart by turns: they need places of their own)
 	struct T3Page page[2][T3_TLB][2];
@@ -233,6 +241,8 @@ struct T3 {
 	// The set of pages last used that goes with the domain register as it is: the system changes that thousands of times a
 	// second, among a few values
 	struct T3Pages* pages;
+	// The same pages by their number alone, for ARM64's compiled code: its set's part of flatAll (cpu.c)
+	uint8_t** flat;
 	struct T3Control cp;
 	struct T3Chip chip;
 	struct T3Slot slot;
@@ -253,6 +263,7 @@ struct T3 {
 	uint8_t* ram;
 	struct T3Pages pageSets[T3_PAGE_SETS];
 	int nextSet;
+	uint8_t** flatAll;
 	struct T3Page code;
 	bool codePrivileged;
 	void* fault;

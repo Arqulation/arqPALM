@@ -11,6 +11,9 @@
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
+#if T3_FLAT
+#include <sys/mman.h>
+#endif
 
 // The processor: Arqulators' ARM core as an ARMv5TE, with the XScale's memory management unit and coprocessors. Every
 // instruction takes one step of time; the caches hold nothing that memory doesn't, so cleaning them does nothing
@@ -36,15 +39,33 @@ static bool isPins(const struct T3* t3, uint32_t physical) {
 	return !t3->zodiac && physical - (PINS + 0x18) < 0x18;
 }
 
+static uint8_t** flatPlace(const struct T3* t3, const struct T3Pages* set, unsigned index, uint32_t address) {
+	size_t const table = (size_t) (set - t3->pageSets) * 4 + (index >= 2 * T3_TLB ? 2 : 0) + (index & 1);
+	return &t3->flatAll[table * T3_FLAT_PAGES + (address >> 12)];
+}
+
+// The page in one place of a set is no longer known
+static inline void drop(const struct T3* t3, struct T3Pages* set, unsigned index) {
+	struct T3Page* const page = &set->page[0][0][0] + index;
+	if (T3_FLAT && page->tag != NO_PAGE) {
+		*flatPlace(t3, set, index, (uint32_t) page->tag) = NULL;
+	}
+	page->tag = NO_PAGE;
+}
+
+static void usePages(struct T3* t3, int set) {
+	t3->pages = &t3->pageSets[set];
+	t3->flat = T3_FLAT ? t3->flatAll + (size_t) set * 4 * T3_FLAT_PAGES : NULL;
+}
+
 static void forgetSet(struct T3* t3, struct T3Pages* set) {
-	struct T3Page* const pages = &set->page[0][0][0];
 	if (set->takenCount <= T3_TAKEN) {
 		for (unsigned i = 0; i < set->takenCount; ++i) {
-			pages[set->taken[i]].tag = NO_PAGE;
+			drop(t3, set, set->taken[i]);
 		}
 	} else {
-		for (int i = 0; i < 4 * T3_TLB; ++i) {
-			pages[i].tag = NO_PAGE;
+		for (unsigned i = 0; i < 4 * T3_TLB; ++i) {
+			drop(t3, set, i);
 		}
 	}
 	set->takenCount = 0;
@@ -57,7 +78,7 @@ void t3ForgetPages(struct T3* t3) {
 	for (int i = 0; i < T3_PAGE_SETS; ++i) {
 		forgetSet(t3, &t3->pageSets[i]);
 	}
-	t3->pages = &t3->pageSets[0];
+	usePages(t3, 0);
 	t3->code.tag = NO_PAGE;
 	t3JitRemap(t3);
 }
@@ -67,12 +88,12 @@ static void useDomains(struct T3* t3) {
 	t3->code.tag = NO_PAGE;
 	for (int i = 0; i < T3_PAGE_SETS; ++i) {
 		if (t3->pageSets[i].domains == t3->cp.domains) {
-			t3->pages = &t3->pageSets[i];
+			usePages(t3, i);
 			return;
 		}
 	}
 	t3->nextSet = (t3->nextSet + 1) % T3_PAGE_SETS;
-	t3->pages = &t3->pageSets[t3->nextSet];
+	usePages(t3, t3->nextSet);
 	forgetSet(t3, t3->pages);
 	t3->pages->checked = 0;
 }
@@ -80,17 +101,16 @@ static void useDomains(struct T3* t3) {
 void t3ForgetAllWrites(struct T3* t3) {
 	for (int s = 0; s < T3_PAGE_SETS; ++s) {
 		struct T3Pages* const set = &t3->pageSets[s];
-		struct T3Page* const pages = &set->page[0][0][0];
 		if (set->takenCount > T3_TAKEN) {
-			for (int i = 1; i < 4 * T3_TLB; i += 2) {
-				pages[i].tag = NO_PAGE;
+			for (unsigned i = 1; i < 4 * T3_TLB; i += 2) {
+				drop(t3, set, i);
 			}
 			continue;
 		}
 		unsigned kept = 0;
 		for (unsigned i = 0; i < set->takenCount; ++i) {
 			if (set->taken[i] & 1) {
-				pages[set->taken[i]].tag = NO_PAGE;
+				drop(t3, set, set->taken[i]);
 			} else {
 				set->taken[kept++] = set->taken[i];
 			}
@@ -109,7 +129,7 @@ void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
 			unsigned const at = all ? i : set->taken[i];
 			struct T3Page* const page = &pages[at];
 			if ((at & 1) && page->tag != NO_PAGE && page->host + page->tag == host) {
-				page->tag = NO_PAGE;   // (still among those taken: it may be there twice then, which does no harm)
+				drop(t3, set, at);   // (still among those taken: it may be there twice then, which does no harm)
 			}
 		}
 	}
@@ -254,6 +274,11 @@ static void keepPage(struct T3* t3, uint32_t address, bool write, bool privilege
 		if (set->takenCount <= T3_TAKEN) {
 			++set->takenCount;
 		}
+	}
+	if (T3_FLAT) {
+		unsigned const index = (unsigned) (at - &set->page[0][0][0]);
+		drop(t3, set, index);
+		*flatPlace(t3, set, index, page) = host - page;
 	}
 	*at = (struct T3Page) { page, host - page };
 }
@@ -790,6 +815,10 @@ uint32_t t3Peek(struct T3* t3, uint32_t address, int size) {
 	return t3Translate(t3, address, false, true, &physical, &status) && (p = t3Memory(t3, physical, false)) ? loadHost(p, size) : 0;
 }
 
+#if T3_FLAT
+static const size_t FLAT_SIZE = (size_t) T3_PAGE_SETS * 4 * T3_FLAT_PAGES * sizeof(uint8_t*);
+#endif
+
 struct T3* t3Create(const uint8_t* rom, size_t size) {
 	struct T3* const t3 = t3LargeNew(sizeof(*t3), false);
 	if (!t3 || (size != T3_ROM_SIZE && size != ZODIAC_ROM_SIZE)) {
@@ -799,6 +828,14 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 	t3->rom = t3LargeNew(T3_ROM_SIZE, false);
 	t3->ram = t3LargeNew(T3_RAM_SIZE, false);
 	t3->decoded = calloc(T3_DECODED, sizeof(struct Inst));
+#if T3_FLAT
+	t3->flatAll = mmap(NULL, FLAT_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (t3->flatAll == MAP_FAILED) {
+		t3->flatAll = NULL;
+		t3Destroy(t3);
+		return NULL;
+	}
+#endif
 	if (!t3->rom || !t3->ram || !t3->decoded) {
 		t3Destroy(t3);
 		return NULL;
@@ -830,6 +867,11 @@ void t3Destroy(struct T3* t3) {
 		t3LargeFree(t3->rom, T3_ROM_SIZE);
 		t3LargeFree(t3->ram, T3_RAM_SIZE);
 		free(t3->decoded);
+#if T3_FLAT
+		if (t3->flatAll) {
+			munmap(t3->flatAll, FLAT_SIZE);
+		}
+#endif
 		t3LargeFree(t3, sizeof(*t3));
 	}
 }
