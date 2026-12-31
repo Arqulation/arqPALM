@@ -165,6 +165,7 @@ static void drawLineBy(struct T3* t3, unsigned operation, int x, int y, int widt
 		if (p) {
 			mixLine(m, (uint16_t*) p, source ? source + i : NULL, clear ? clear + i : NULL, part);
 			t3->touched[(p - t3->ram) >> 12] = 0xff;
+			t3->rest.drawn = true;
 		}
 	}
 }
@@ -590,6 +591,12 @@ void w4200Write(struct T3* t3, uint32_t at, uint32_t value, uint32_t mask) {
 bool w4200Lies(const struct T3* t3) { return t3->w4200.registers[SCREEN_CONTROL / 4] & 0x30; }
 
 // The panel stands on its side, so a picture as the user sees it is read turned: down its lines, from their ends
+uint32_t w4200Screen(struct T3* t3) {
+	struct W4200* const g = &t3->w4200;
+	const uint8_t* const p = w4200Memory(t3, (*reg(g, SCREEN_AT) & 0xfffffc) - (w4200Lies(t3) ? T3_HEIGHT * 2 - 4 : 0));
+	return p ? (uint32_t) (p - t3->ram) : 0;
+}
+
 void w4200Draw(struct T3* t3, bool seen) {
 	struct W4200* const g = &t3->w4200;
 	uint32_t const pitch = *reg(g, SCREEN_PITCH) & 0xffff;

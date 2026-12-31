@@ -222,13 +222,18 @@ struct T3Pages {
 };
 
 // A program that asks for its next event without a wait, again and again, uses all of the processor's time only to be told that
-// there is none. Nothing it can see changes until an interrupt or the system's next tick, a 100th of a second long, so it rests
-// for a quarter of one between two times it asks (install.c)
-enum { T3_REST = 9216, T3_REST_AFTER = 4, T3_REST_WORK = 40000 };
+// there is none. When it draws nothing and each pass is as long as the one before, nothing it sees changes until an interrupt or
+// the system's next tick, a 100th of a second long. So it rests for a quarter of one between two times it asks (install.c).
+// One that draws or works something out goes on at its full speed
+enum { T3_REST = 9216, T3_REST_AFTER = 3, T3_REST_WORK = 400000 };
 struct T3Rest {
-	uint64_t answered;   // when it was last told that there is none, in instructions
-	uint32_t times;      // how often in a row, with little done between
+	uint64_t asked;      // when it asked last, in instructions
+	uint32_t pass;       // how many it was since the time before
+	uint32_t times;      // how many such passes there were in a row
 	uint32_t left;       // ticks still to rest
+	uint32_t screen;     // where in the memory the picture lies whose changes are looked for
+	bool asks;           // it does so without a wait
+	bool drawn;          // the picture was written to since `screen` was last looked over
 };
 
 struct T3 {
@@ -312,6 +317,9 @@ uint32_t t3StateCard(const struct T3*, const uint8_t* in, size_t size);
 // A program is about to ask for an event, or was answered: its 68000's registers are at `block`
 void t3Asks(struct T3* t3, uint32_t block);
 void t3Answered(struct T3* t3, uint32_t block);
+// The part of the memory that the picture is in, by its place there: a change of it is noted in rest.drawn
+uint32_t t3Screen(struct T3*, uint32_t* size);
+void t3WatchScreen(struct T3*, uint32_t at, uint32_t size);
 
 // install.c: a game's databases put in, and it started; how many things were refused, -1 when no program asked for an event
 struct PalmFiles;
@@ -397,6 +405,8 @@ void w4200Draw(struct T3*, bool seen);
 void w4200Run(struct T3*, uint32_t ticks);
 uint32_t w4200NextEvent(const struct T3*);   // in ticks
 uint8_t* w4200Memory(struct T3*, uint32_t at);
+// Where the picture lies, in all of the machine's memory
+uint32_t w4200Screen(struct T3*);
 // Whether reading a register changes nothing
 bool w4200StandsStill(uint32_t at);
 uint32_t w4200Read(struct T3*, uint32_t at);

@@ -119,6 +119,31 @@ void t3ForgetAllWrites(struct T3* t3) {
 	}
 }
 
+void t3WatchScreen(struct T3* t3, uint32_t at, uint32_t size) {
+	uint32_t const from = at & ~(PAGE - 1u);
+	t3->rest.screen = at;
+	t3->rest.drawn = false;
+	for (int s = 0; s < T3_PAGE_SETS; ++s) {
+		struct T3Pages* const set = &t3->pageSets[s];
+		const struct T3Page* const pages = &set->page[0][0][0];
+		bool const all = set->takenCount > T3_TAKEN;
+		unsigned const count = all ? 4 * T3_TLB : set->takenCount;
+		unsigned kept = 0;
+		for (unsigned i = 0; i < count; ++i) {
+			unsigned const at = all ? i : set->taken[i];
+			const struct T3Page* const page = &pages[at];
+			if ((at & 1) && page->tag != NO_PAGE && (uint32_t) (page->host + page->tag - t3->ram) - from < size) {
+				drop(t3, set, at);
+			} else if (!all) {
+				set->taken[kept++] = (uint16_t) at;
+			}
+		}
+		if (!all) {
+			set->takenCount = kept;
+		}
+	}
+}
+
 void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
 	for (int s = 0; s < T3_PAGE_SETS; ++s) {
 		struct T3Pages* const set = &t3->pageSets[s];
@@ -256,6 +281,7 @@ static bool inRam(const struct T3* t3, const uint8_t* host) { return host >= t3-
 static bool watched(const struct T3* t3, const uint8_t* host) { return t3->codePages && inRam(t3, host) && t3->codePages[(host - t3->ram) >> 12]; }
 
 // Notes a page as last used, if all of it can be used alike
+enum { SCREEN_SIZE = (T3_WIDTH * T3_HEIGHT * 2 + 2 * PAGE - 1) & ~(PAGE - 1) };
 static void keepPage(struct T3* t3, uint32_t address, bool write, bool privileged) {
 	uint8_t* const host = t3WholePage(t3, address, write, privileged);
 	if (!host || (write && watched(t3, host))) {
@@ -263,6 +289,9 @@ static void keepPage(struct T3* t3, uint32_t address, bool write, bool privilege
 	}
 	if (write) {
 		t3->touched[(host - t3->ram) >> 12] = 0xff;
+		if ((uint32_t) (host - t3->ram) - (t3->rest.screen & ~(PAGE - 1u)) < SCREEN_SIZE) {
+			t3->rest.drawn = true;
+		}
 	}
 	uint32_t const page = address & ~(PAGE - 1u);
 	struct T3Pages* const set = t3->pages;

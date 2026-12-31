@@ -854,6 +854,22 @@ void t3ChipReset(struct T3* t3) {
 }
 
 // The picture the LCD unit's first channel reads: frames of dots by the palette or of 16 bits, and the palette in between
+uint32_t t3Screen(struct T3* t3, uint32_t* size) {
+	*size = (T3_WIDTH * T3_HEIGHT * 2 + 0x1fff) & ~0xfffu;
+	if (t3->zodiac) {
+		return w4200Screen(t3);
+	}
+	uint32_t at = t3->chip.lcdDma[0].descriptor;
+	for (int guard = 0; guard < 4; ++guard) {
+		if (!(readWord(t3, at + 12) & 0x04000000)) {   // (that is the palette)
+			const uint8_t* const p = t3Memory(t3, readWord(t3, at + 4) & ~7u, false);
+			return p && p >= t3->ram && p < t3->ram + T3_RAM_SIZE ? (uint32_t) (p - t3->ram) : 0;
+		}
+		at = readWord(t3, at);
+	}
+	return 0;
+}
+
 void t3Draw(struct T3* t3, bool seen) {
 	if (t3->zodiac) {
 		w4200Draw(t3, seen);

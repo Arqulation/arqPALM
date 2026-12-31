@@ -99,7 +99,12 @@ static uint32_t big(struct T3* t3, uint32_t at) { return __builtin_bswap32(t3Pee
 
 void t3Asks(struct T3* t3, uint32_t block) {
 	struct T3Rest* const r = &t3->rest;
-	if (t3->restless || big(t3, t3Peek(t3, block + A7, 4) + 4) || t3->instructions - r->answered > T3_REST_WORK) {
+	uint32_t const pass = (uint32_t) (t3->instructions - r->asked), before = r->pass, slack = before / 16 + 2000;
+	bool const same = r->asks && !r->drawn && pass < T3_REST_WORK && pass + slack > before && pass < before + slack;
+	r->asks = !t3->restless && !big(t3, t3Peek(t3, block + A7, 4) + 4);
+	r->asked = t3->instructions;
+	r->pass = pass;
+	if (!same || !r->asks) {
 		r->times = 0;
 	} else if (r->times < T3_REST_AFTER) {
 		++r->times;
@@ -110,10 +115,17 @@ void t3Asks(struct T3* t3, uint32_t block) {
 }
 
 void t3Answered(struct T3* t3, uint32_t block) {
+	struct T3Rest* const r = &t3->rest;
+	if (!r->asks) {
+		return;
+	}
 	uint32_t const event = big(t3, t3Peek(t3, block + A7, 4));
-	t3->rest.answered = t3->instructions;
 	if (t3Peek(t3, event & ~3u, 4) >> (event & 2) * 8 & 0xffff) {
-		t3->rest.times = 0;
+		r->times = 0;
+	}
+	uint32_t size, at = t3Screen(t3, &size);
+	if (r->drawn || at != r->screen) {
+		t3WatchScreen(t3, at, size);
 	}
 }
 

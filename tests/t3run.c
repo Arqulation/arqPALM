@@ -199,7 +199,18 @@ int main(int argc, char** argv) {
 	// How long the frames took: all, and the longest second of them
 	uint64_t run = 0;
 	double all = 0, second = 0, longest = 0;
-	for (int i = 0; i < frames; ++i) {
+	// RESUME=file: goes on from a state of the same game and card, taken after FIRST frames
+	int first = 0;
+	if (getenv("RESUME") && (f = fopen(getenv("RESUME"), "rb"))) {
+		printf("resumed %d\n", state && t3LoadState(t3, state, fread(state, 1, t3StateSize(t3), f)));
+		fclose(f);
+		first = getenv("FIRST") ? atoi(getenv("FIRST")) : 0;
+		while (input && *input && atoi(input) < first) {
+			input += strcspn(input, " ");
+			input += strspn(input, " ");
+		}
+	}
+	for (int i = first; i < frames; ++i) {
 		// INPUT: "300+p80,120 308-p 400+k11 410-k11": at a frame, the pen down or up, a button (b) held or let go, a pin (k) low or high, the power button (o), the reset button (r), the card in or out (i), or a picture saved (+s)
 		// FLIP=1 mirrors the pen left to right, 2 top to bottom
 		while (input && *input && atoi(input) <= i) {
@@ -280,7 +291,7 @@ int main(int argc, char** argv) {
 		printf("r%d %08x%c", i, t3->cpu.r[i], i % 8 == 7 ? '\n' : ' ');
 	}
 	if (frames) {
-		printf("took %.2f ms a frame, %.2f in the longest second, %.1f million instructions a second of the T3's\n", all / frames, longest / (frames < 60 ? frames : 60), (double) run / 1e6 * 60 / frames);
+		printf("took %.2f ms a frame, %.2f in the longest second, %.1f million instructions a second of the T3's\n", all / (frames - first), longest / (frames < 60 ? frames : 60), (double) run / 1e6 * 60 / (frames - first));
 	}
 	if (sound) {
 		fclose(sound);
