@@ -478,7 +478,9 @@ const uint8_t* t3JitSystem(struct T3* t3, uint32_t address, uint32_t count) {
 	struct T3Jit* const j = t3->jit;
 	const struct JitCore* const c = &j->core[1];
 	// The interrupt mask is looked at one instruction late, so one must follow in this slice
-	if (t3->left <= (int32_t) count || !t3JitSystemStep(t3, address)) {
+	uint32_t const what = count >> 8;
+	count &= 255;
+	if (t3->left <= (int32_t) count || !t3JitSystemStep(t3, address, what)) {
 		return NULL;
 	}
 	t3->left -= (int32_t) count;

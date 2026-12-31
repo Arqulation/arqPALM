@@ -223,6 +223,23 @@ static inline bool systemCall(int core, const struct Inst* in) {
 	}
 }
 
+// What t3JitSystem is told of one of those: the block's instructions up to it, and its kind
+static inline uint32_t systemWord(const struct Inst* in, unsigned count) {
+	uint32_t what = SYSTEM_ANY;
+	if (in->kind == I_SWI) {
+		what = SYSTEM_SWI;
+	} else if (in->kind == I_MSR && !in->op2.isImm) {
+		what = (in->spsr ? SYSTEM_MSR_SPSR : SYSTEM_MSR) | (uint32_t) in->op2.rm << 4 | (in->opcode >> 16 & 15) << 8;
+	} else if (in->kind == I_ALU && !in->thumb && (in->opcode & 0x0ffffff0) == 0x01b0f000 && (in->opcode & 15) != 15) {   // MOVS PC, Rm
+		what = SYSTEM_RETURN | (in->opcode & 15) << 4;
+	} else if (in->kind == I_COPROC && !in->thumb && (in->opcode & 0x0fff0fff) == 0x0e030f10) {
+		what = SYSTEM_DOMAINS | (in->opcode >> 12 & 15) << 4;
+	} else if (in->kind == I_COPROC && !in->thumb && (in->opcode & 0x0fff0fff) == 0x0e130f10) {
+		what = SYSTEM_DOMAINS_READ | (in->opcode >> 12 & 15) << 4;
+	}
+	return count | what << 8;
+}
+
 // The flags an instruction reads, counting as reads anything that may leave the block or hand the CPU to the interpreter (the
 // CPSR must then be whole): every access to memory may.
 static inline int flagsRead(int core, const struct Inst* in) {

@@ -167,9 +167,12 @@ void jitAddSite(struct T3Jit*, const uint8_t* at, uint32_t pc, unsigned before);
 uint64_t t3JitLoad(struct T3*, uint32_t address, uint32_t size, uint32_t isSigned);
 uint32_t t3JitStore(struct T3*, uint32_t address, uint32_t value, uint32_t size);
 uint8_t* t3JitProbe(struct T3*, uint32_t address, uint32_t write);
-bool t3JitSystemStep(struct T3*, uint32_t address);
+// The instructions of the system's that it uses thousands of times a second, which are done without being decoded again
+enum SystemKind { SYSTEM_ANY, SYSTEM_SWI, SYSTEM_MSR, SYSTEM_MSR_SPSR, SYSTEM_RETURN, SYSTEM_DOMAINS, SYSTEM_DOMAINS_READ };
+// `what`: a SystemKind, from bit 4 the register it uses, and from bit 8 which parts MSR writes, as in its opcode
+bool t3JitSystemStep(struct T3*, uint32_t address, uint32_t what);
 // The same for compiled code to call, the instructions of the block up to it counted; returns the code to go on at, or NULL
-// when it is left to the interpreter
+// when it is left to the interpreter. `count` has t3JitSystemStep's `what` from bit 8 on
 const uint8_t* t3JitSystem(struct T3*, uint32_t address, uint32_t count);
 // The memory behind a page when all of it can be used alike, or NULL (cpu.c)
 uint8_t* t3WholePage(struct T3*, uint32_t address, bool write, bool privileged);

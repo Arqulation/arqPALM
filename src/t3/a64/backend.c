@@ -701,7 +701,7 @@ static void emitAlu(struct Compiler* c, const struct Inst* in) {
 static bool emitInterpret(struct Compiler* c, const struct Inst* in) {
 	if (systemCall(c->core, in)) {
 		aMovImm(&c->e, 1, in->address);
-		aMovImm(&c->e, 2, (uint32_t) c->pending);
+		aMovImm(&c->e, 2, systemWord(in, (unsigned) c->pending));
 		callMem(c, in, c->jc->system);
 		return true;
 	}

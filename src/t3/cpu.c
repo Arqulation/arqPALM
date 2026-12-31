@@ -660,13 +660,66 @@ static void step(struct T3* t3, uint32_t* before) {
 
 // For compiled code: the instruction at an address, one of the system's (systemCall), done as step does it, with the CPU whole.
 // False, and nothing done, when an interrupt waits: which instruction it comes at is step's to say
-bool t3JitSystemStep(struct T3* t3, uint32_t address) {
+bool t3JitSystemStep(struct T3* t3, uint32_t address, uint32_t what) {
 	if (t3Irq(t3) || t3Fast(t3)) {
 		return false;
 	}
 	struct T3Cpu* const cpu = &t3->cpu;
 	bool const thumb = cpu->cpsr & PSR_T;
 	int const width = thumb ? 2 : 4;
+	uint32_t* const at = &cpu->r[what >> 4 & 15];
+	// (what is ahead is fetched when compiled code is left)
+	uint32_t next = address + (uint32_t) width;
+	bool const masked = cpu->cpsr & PSR_I;
+	switch (what & 15) {
+	case SYSTEM_MSR: {
+		uint32_t const mask = (what & 0x100 ? 0xffu : 0) | (what & 0x800 ? 0xff000000u : 0);
+		if (*at & mask & PSR_T) {
+			break;
+		}
+		t3_cpuMsr(t3, *at, mask);
+		cpu->irqMasked = masked;
+		cpu->r[15] = next + 4;
+		return true;
+	}
+	case SYSTEM_MSR_SPSR:
+		t3_cpuMsr(t3, *at, 0x100 | (what & 0x100 ? 0xffu : 0) | (what & 0x800 ? 0xff000000u : 0));
+		cpu->irqMasked = masked;
+		cpu->r[15] = next + 4;
+		return true;
+	case SYSTEM_DOMAINS_READ:
+		*at = t3->cp.domains;
+		cpu->irqMasked = masked;
+		cpu->r[15] = next + 4;
+		return true;
+	case SYSTEM_DOMAINS:
+		t3->cp.domains = *at;
+		useDomains(t3);
+		cpu->irqMasked = masked;
+		cpu->r[15] = next + 4;
+		return true;
+	case SYSTEM_RETURN:
+		if (!t3_cpuModeHasSpsr(cpu->cpsr & 0x1f)) {
+			break;
+		}
+		next = *at & ~1u;
+		t3_cpuWriteCpsr(t3, cpu->spsr);
+		cpu->irqMasked = cpu->cpsr & PSR_I;
+		cpu->r[15] = next + (cpu->cpsr & PSR_T ? 2 : 4);
+		return true;
+	case SYSTEM_SWI: {
+		uint32_t const cpsr = cpu->cpsr;
+		t3_cpuSetPrivilegeMode(t3, MODE_SUPERVISOR);
+		cpu->cpsr = (cpsr & ~(0x1fu | PSR_T)) | MODE_SUPERVISOR | PSR_I;
+		cpu->spsr = cpsr;
+		cpu->r[14] = next;
+		cpu->r[15] = ARM_VECTOR_BASE(t3) + 0x08 + 4;
+		cpu->irqMasked = true;
+		return true;
+	}
+	default:
+		break;
+	}
 	uint32_t const opcode = codeAt(t3, address, width);
 	struct Inst* const in = decodedAt(t3, address);
 	if (in->address != address || in->opcode != opcode || in->thumb != thumb) {
