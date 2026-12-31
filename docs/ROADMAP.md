@@ -95,6 +95,8 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
 - [x] Its lines, which writing on the screen is drawn with (which dots the chip takes at a slant is not known)
 - [x] Its music chip, one of Yamaha's MA-2 family with 16 FM voices, which plays the songs of games that have MIDI music. Its
       operators are taken to be an OPL3's; its loudness, its rates at the edges and its mixing are not known
-- [ ] The music chip's recorded sounds, which end as soon as they are given to it
+- [ ] The music chip's recorded sounds, which end as soon as they are given to it. Left until something plays one: none of 20
+      Zodiac games gave it any, each run three times for about a minute with different input. Two of them use the chip at all,
+      for music
 - [x] Copies that mirror a picture or give it a quarter turn (the turn follows from the direction bits; no picture of it was checked)
 - [ ] The rest of its graphics chip: its 3D side, which none of its games has asked for so far (18 were run into their menus or play, some for minutes)
