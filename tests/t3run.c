@@ -133,6 +133,7 @@ int main(int argc, char** argv) {
 		free(kept);
 		fclose(f);
 	}
+	t3->restless = getenv("RESTLESS") != NULL;
 	t3->cardFirst = getenv("SLOT1") != NULL;
 	// CARD=file is the image of a memory card, in a zip or not
 	static struct PalmFiles inserted;

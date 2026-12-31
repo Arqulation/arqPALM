@@ -211,6 +211,16 @@ struct T3Pages {
 	uint32_t checked, checkedAt;
 };
 
+// A program that asks for its next event without a wait, again and again, uses all of the processor's time only to be told that
+// there is none. Nothing it can see changes until an interrupt or the system's next tick, a 100th of a second long, so it rests
+// for a quarter of one between two times it asks (install.c)
+enum { T3_REST = 9216, T3_REST_AFTER = 4, T3_REST_WORK = 40000 };
+struct T3Rest {
+	uint64_t answered;   // when it was last told that there is none, in instructions
+	uint32_t times;      // how often in a row, with little done between
+	uint32_t left;       // ticks still to rest
+};
+
 struct T3 {
 	// What compiled code uses comes first, in reach of its loads and stores
 	struct T3Cpu cpu;
@@ -235,6 +245,8 @@ struct T3 {
 	uint32_t owed, due, end;
 	bool idle;
 	bool asleep;
+	struct T3Rest rest;
+	bool restless;   // it is never let rest
 	uint8_t* rom;
 	uint8_t* ram;
 	struct T3Pages pageSets[T3_PAGE_SETS];
@@ -283,6 +295,10 @@ void t3ForgetPlaces(struct T3*);
 // (false for another card's: the one in it, by its base, is to be in, or none)
 bool t3LoadState(struct T3*, const uint8_t* in, size_t size);
 uint32_t t3StateCard(const struct T3*, const uint8_t* in, size_t size);
+
+// A program is about to ask for an event, or was answered: its 68000's registers are at `block`
+void t3Asks(struct T3* t3, uint32_t block);
+void t3Answered(struct T3* t3, uint32_t block);
 
 // install.c: a game's databases put in, and it started; how many things were refused, -1 when no program asked for an event
 struct PalmFiles;

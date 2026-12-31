@@ -476,7 +476,9 @@ static bool cpWrite(struct T3* t3, uint32_t opcode, uint32_t value) {
 		return true;
 	}
 	if (number == 14 && privileged(t3)) {
-		if (n == 7) {
+		if (n == 15) {   // (no such register: our own routine in the system's place)
+			(opcode & 15 ? t3Answered : t3Asks)(t3, value);
+		} else if (n == 7) {
 			if (t3->log) {
 				t3->log(t3, "power mode", 7, value);
 			}
@@ -773,6 +775,7 @@ void t3Destroy(struct T3* t3) {
 void t3Reset(struct T3* t3) {
 	t3JitFlush(t3);
 	t3->idle = t3->asleep = false;
+	memset(&t3->rest, 0, sizeof(t3->rest));
 	t3ChipReset(t3);
 	t3CpuReset(t3);
 }
@@ -793,7 +796,7 @@ void t3Button(struct T3* t3) {
 void t3Run(struct T3* t3, uint32_t ticks) {
 	t3->due = 0;
 	while (ticks) {
-		if (t3->idle || t3->asleep) {
+		if (t3->idle || t3->asleep || t3->rest.left) {
 			t3ChipCatchUp(t3);
 			t3->due = 0;
 		}
@@ -805,10 +808,14 @@ void t3Run(struct T3* t3, uint32_t ticks) {
 		if (slice > ticks) {
 			slice = ticks;
 		}
-		if (t3->idle && (t3->chip.intPending & t3->chip.intMask)) {
+		if ((t3->idle || t3->rest.left) && (t3->chip.intPending & t3->chip.intMask)) {
 			t3->idle = false;
+			t3->rest.left = 0;
 		}
-		if (!t3->idle && !t3->asleep) {
+		if (t3->rest.left) {
+			slice = slice < t3->rest.left ? slice : t3->rest.left;
+			t3->rest.left -= slice;
+		} else if (!t3->idle && !t3->asleep) {
 			// An interrupt or a timer's new target is seen after at most this much
 			if (slice > 64) {
 				slice = 64;

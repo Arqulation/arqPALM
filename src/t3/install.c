@@ -28,19 +28,19 @@ enum {
 // Where things are in each machine's ROM, and what its introduction asks for
 static const struct Place {
 	uint32_t event, handle;      // the two calls' routines
-	uint32_t filter;             // a blank part
+	uint32_t filter, poll;       // blank parts
 	uint32_t copy, copied;       // the first of the ROM is run from memory: where in that, and how much
 	uint16_t pen[8];             // two of the targets of its own calibration, by the numbers it starts with
 	struct PalmSetting setting;
 } places[2] = {
 	{
-		.event = 0xe428a8, .handle = 0xe5435e, .filter = 0x3ff00,
+		.event = 0xe428a8, .handle = 0xe5435e, .filter = 0x3ff00, .poll = 0x3fe00,
 		.pen = { 9, 11, 146, 140, 14, 14, 146, 146 },
 		// Its touch chip's readings there, x and y, and those as the system has them before that
 #define HALF(v) (v) & 0xff, (v) >> 8
 		.setting = { 0x7064616c /* pdal */, 1, true, 16, { HALF(3516), HALF(3611), HALF(19), HALF(23), HALF(585), HALF(1657), HALF(293), HALF(281) } },
 	}, {
-		.event = 0x151810, .handle = 0x163296, .filter = 0x1f000, .copy = 0x30000, .copied = 0x1d0000,
+		.event = 0x151810, .handle = 0x163296, .filter = 0x1f000, .poll = 0x1f100, .copy = 0x30000, .copied = 0x1d0000,
 		.pen = { 222, 29, 34, 226, 10, 10, 230, 150 },
 		// The stick across and along, as its calibration has it when that is moved 400 either way from 512: the middle, and
 		// three numbers for its scale
@@ -81,6 +81,42 @@ static const uint32_t filter[] = {
 	0,            // (its address)
 };
 
+// ... and its EvtGetEvent has this around it, so that a program that only waits is seen (t3.h)
+static const uint32_t poll[] = {
+	0xe92d4001,   // push {r0, lr}
+	0xee0f0e10,   // mcr p14, 0, r0, c15, c0
+	0xe59fc014,   // ldr ip, [pc, #20]          (the system's own)
+	0xe1a0e00f,   // mov lr, pc
+	0xe12fff1c,   // bx ip
+	0xe59d1000,   // ldr r1, [sp]
+	0xee0f1e11,   // mcr p14, 0, r1, c15, c1
+	0xe28dd004,   // add sp, sp, #4
+	0xe49df004,   // pop {pc}
+	0,            // (its address)
+};
+
+static uint32_t big(struct T3* t3, uint32_t at) { return __builtin_bswap32(t3Peek(t3, at, 4)); }
+
+void t3Asks(struct T3* t3, uint32_t block) {
+	struct T3Rest* const r = &t3->rest;
+	if (t3->restless || big(t3, t3Peek(t3, block + A7, 4) + 4) || t3->instructions - r->answered > T3_REST_WORK) {
+		r->times = 0;
+	} else if (r->times < T3_REST_AFTER) {
+		++r->times;
+	} else {
+		r->left = T3_REST;
+		t3->left = 0;
+	}
+}
+
+void t3Answered(struct T3* t3, uint32_t block) {
+	uint32_t const event = big(t3, t3Peek(t3, block + A7, 4));
+	t3->rest.answered = t3->instructions;
+	if (t3Peek(t3, event & ~3u, 4) >> (event & 2) * 8 & 0xffff) {
+		t3->rest.times = 0;
+	}
+}
+
 struct T3Install {
 	struct PalmLoader l;
 	struct T3Cpu cpu;            // as it was when it asked for an event
@@ -105,6 +141,10 @@ void t3PrepareRom(struct T3* t3) {
 	unsigned const words = sizeof(filter) / sizeof(*filter);
 	for (unsigned i = 0; i < words; ++i) {
 		setWord(t3->rom + place(t3)->filter + i * 4, i < words - 1 ? filter[i] : ROM_AT + place(t3)->handle + 1);
+	}
+	unsigned const others = sizeof(poll) / sizeof(*poll);
+	for (unsigned i = 0; i < others; ++i) {
+		setWord(t3->rom + place(t3)->poll + i * 4, i < others - 1 ? poll[i] : ROM_AT + place(t3)->event + 1);
 	}
 }
 
@@ -165,7 +205,7 @@ static const uint8_t noCode[4] = { T3_NO_CODE & 0xff, T3_NO_CODE >> 8, T3_NO_COD
 // The table's place in the memory: found by what it has for this call, and by its others being in the ROM as well
 static uint32_t findTable(const struct T3* t3) {
 	for (uint32_t at = EVT_GET_EVENT * 4; at < T3_RAM_SIZE - CALLS * 4; at += 4) {
-		if (word(t3->ram + at) == ROM_AT + place(t3)->event + 1) {
+		if (word(t3->ram + at) == ROM_AT + place(t3)->event + 1 || word(t3->ram + at) == ROM_AT + place(t3)->poll) {
 			uint32_t const table = at - EVT_GET_EVENT * 4;
 			int others = 0;
 			for (int i = 0; i < CALLS; ++i) {
@@ -304,6 +344,7 @@ static void hooked(struct T3* t3, bool first) {
 	t3->cpu = in->cpu;
 	if (l->start && (l->files->program >= 0 || l->files->card)) {
 		setWord(t3->ram + in->table + SYS_HANDLE_EVENT * 4, ROM_AT + place(t3)->filter);
+		setWord(t3->ram + in->table + EVT_GET_EVENT * 4, ROM_AT + place(t3)->poll);
 	}
 	hookOff(t3);
 }
