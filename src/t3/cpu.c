@@ -39,8 +39,11 @@ static bool isPins(const struct T3* t3, uint32_t physical) {
 	return !t3->zodiac && physical - (PINS + 0x18) < 0x18;
 }
 
+// The places of a set in one row: page[], then second[]
+enum { FIRST_PLACES = 4 * T3_TLB, ALL_PLACES = 2 * FIRST_PLACES };
+
 static uint8_t** flatPlace(const struct T3* t3, const struct T3Pages* set, unsigned index, uint32_t address) {
-	size_t const table = (size_t) (set - t3->pageSets) * 4 + (index >= 2 * T3_TLB ? 2 : 0) + (index & 1);
+	size_t const table = (size_t) (set - t3->pageSets) * 4 + (index & 2 * T3_TLB ? 2 : 0) + (index & 1);
 	return &t3->flatAll[table * T3_FLAT_PAGES + (address >> 12)];
 }
 
@@ -64,7 +67,7 @@ static void forgetSet(struct T3* t3, struct T3Pages* set) {
 			drop(t3, set, set->taken[i]);
 		}
 	} else {
-		for (unsigned i = 0; i < 4 * T3_TLB; ++i) {
+		for (unsigned i = 0; i < ALL_PLACES; ++i) {
 			drop(t3, set, i);
 		}
 	}
@@ -102,7 +105,7 @@ void t3ForgetAllWrites(struct T3* t3) {
 	for (int s = 0; s < T3_PAGE_SETS; ++s) {
 		struct T3Pages* const set = &t3->pageSets[s];
 		if (set->takenCount > T3_TAKEN) {
-			for (unsigned i = 1; i < 4 * T3_TLB; i += 2) {
+			for (unsigned i = 1; i < ALL_PLACES; i += 2) {
 				drop(t3, set, i);
 			}
 			continue;
@@ -127,7 +130,7 @@ void t3WatchScreen(struct T3* t3, uint32_t at, uint32_t size) {
 		struct T3Pages* const set = &t3->pageSets[s];
 		const struct T3Page* const pages = &set->page[0][0][0];
 		bool const all = set->takenCount > T3_TAKEN;
-		unsigned const count = all ? 4 * T3_TLB : set->takenCount;
+		unsigned const count = all ? ALL_PLACES : set->takenCount;
 		unsigned kept = 0;
 		for (unsigned i = 0; i < count; ++i) {
 			unsigned const at = all ? i : set->taken[i];
@@ -149,7 +152,7 @@ void t3ForgetWrites(struct T3* t3, const uint8_t* host) {
 		struct T3Pages* const set = &t3->pageSets[s];
 		struct T3Page* const pages = &set->page[0][0][0];
 		bool const all = set->takenCount > T3_TAKEN;
-		unsigned const count = all ? 4 * T3_TLB : set->takenCount;
+		unsigned const count = all ? ALL_PLACES : set->takenCount;
 		for (unsigned i = 0; i < count; ++i) {
 			unsigned const at = all ? i : set->taken[i];
 			struct T3Page* const page = &pages[at];
@@ -282,6 +285,33 @@ static bool watched(const struct T3* t3, const uint8_t* host) { return t3->codeP
 
 // Notes a page as last used, if all of it can be used alike
 enum { SCREEN_SIZE = (T3_WIDTH * T3_HEIGHT * 2 + 2 * PAGE - 1) & ~(PAGE - 1) };
+// A place that was empty is taken
+static void take(struct T3Pages* set, unsigned index) {
+	if (set->takenCount < T3_TAKEN) {
+		set->taken[set->takenCount] = (uint16_t) index;
+	}
+	if (set->takenCount <= T3_TAKEN) {
+		++set->takenCount;
+	}
+}
+
+// The page that an address is in when it was put out of its place last: it has it again, and the one there is second. Or NULL
+static const struct T3Page* secondPage(struct T3* t3, uint32_t address, bool write) {
+	struct T3Pages* const set = t3->pages;
+	struct T3Page* const at = &set->page[privileged(t3)][T3_PLACE(address)][write];
+	struct T3Page* const second = at + FIRST_PLACES;
+	if (second->tag != (address & ~(PAGE - 1u))) {
+		return NULL;
+	}
+	if (at->tag == NO_PAGE) {
+		take(set, (unsigned) (at - &set->page[0][0][0]));
+	}
+	struct T3Page const page = *second;
+	*second = *at;
+	*at = page;
+	return at;
+}
+
 static void keepPage(struct T3* t3, uint32_t address, bool write, bool privileged) {
 	uint8_t* const host = t3WholePage(t3, address, write, privileged);
 	if (!host || (write && watched(t3, host))) {
@@ -296,17 +326,21 @@ static void keepPage(struct T3* t3, uint32_t address, bool write, bool privilege
 	uint32_t const page = address & ~(PAGE - 1u);
 	struct T3Pages* const set = t3->pages;
 	struct T3Page* const at = &set->page[privileged][T3_PLACE(page)][write];
+	unsigned const index = (unsigned) (at - &set->page[0][0][0]);
+	struct T3Page* const second = at + FIRST_PLACES;
+	if (second->tag == page) {
+		drop(t3, set, index + FIRST_PLACES);
+	}
 	if (at->tag == NO_PAGE) {
-		if (set->takenCount < T3_TAKEN) {
-			set->taken[set->takenCount] = (uint16_t) (at - &set->page[0][0][0]);
+		take(set, index);
+	} else if (at->tag != page) {
+		if (second->tag == NO_PAGE) {
+			take(set, index + FIRST_PLACES);
 		}
-		if (set->takenCount <= T3_TAKEN) {
-			++set->takenCount;
-		}
+		drop(t3, set, index + FIRST_PLACES);
+		*second = *at;
 	}
 	if (T3_FLAT) {
-		unsigned const index = (unsigned) (at - &set->page[0][0][0]);
-		drop(t3, set, index);
 		*flatPlace(t3, set, index, page) = host - page;
 	}
 	*at = (struct T3Page) { page, host - page };
@@ -315,6 +349,10 @@ static void keepPage(struct T3* t3, uint32_t address, bool write, bool privilege
 // The page an address is in, or NULL when it is no plain memory: then *physical has where it is
 static uint8_t* findPage(struct T3* t3, uint32_t address, bool write, uint32_t* physical) {
 	bool const p = privileged(t3);
+	const struct T3Page* const kept = secondPage(t3, address, write);
+	if (kept) {
+		return kept->host + (address & ~(PAGE - 1u));
+	}
 	uint32_t status;
 	if (!t3Translate(t3, address, write, p, physical, &status)) {
 		dataFault(t3, address, status);
@@ -379,10 +417,18 @@ static inline void cpuWrite(struct T3* t3, uint32_t address, uint32_t value, int
 	memcpy(page->host + address, &value, size);
 }
 
+static inline uint32_t extended(uint32_t value, uint32_t size, uint32_t isSigned) {
+	return !isSigned ? value : size == 1 ? (uint32_t) (int8_t) value : (uint32_t) (int16_t) value;
+}
+
 uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSigned) {
 	uint32_t physical, status;
 	if (address & (size - 1)) {
 		return 0;
+	}
+	const struct T3Page* const kept = secondPage(t3, address, false);
+	if (kept) {
+		return 1ull << 32 | extended(loadHost(kept->host + address, (int) size), size, isSigned);
 	}
 	bool const p = privileged(t3);
 	if (size == 4 && t3->pages->still[p].tag == (address & ~1023u)) {
@@ -404,11 +450,7 @@ uint64_t t3JitLoad(struct T3* t3, uint32_t address, uint32_t size, uint32_t isSi
 		return 0;
 	}
 	keepPage(t3, address, false, p);
-	uint32_t value = loadHost(host, (int) size);
-	if (isSigned) {
-		value = size == 1 ? (uint32_t) (int8_t) value : (uint32_t) (int16_t) value;
-	}
-	return 1ull << 32 | value;
+	return 1ull << 32 | extended(loadHost(host, (int) size), size, isSigned);
 }
 
 uint32_t t3JitStore(struct T3* t3, uint32_t address, uint32_t value, uint32_t size) {
@@ -417,6 +459,11 @@ uint32_t t3JitStore(struct T3* t3, uint32_t address, uint32_t value, uint32_t si
 	bool const p = privileged(t3);
 	if (address & (size - 1)) {
 		return 0;
+	}
+	const struct T3Page* const kept = secondPage(t3, address, true);
+	if (kept) {
+		memcpy(kept->host + address, &value, size);
+		return 1;
 	}
 	if (size == 4 && t3->pages->pins[p].tag == (address & ~1023u) && isPins(t3, PINS | (address & 1023))) {
 		return t3ChipPins(t3, PINS | (address & 1023), value);
@@ -455,8 +502,8 @@ static inline uint32_t codeAt(struct T3* t3, uint32_t address, int size) {
 	if (t3->code.tag != (address & ~(PAGE - 1u)) || t3->codePrivileged != privileged(t3)) {
 		uint32_t physical, status;
 		bool const p = privileged(t3);
-		const struct T3Page* const page = &t3->pages->page[p][T3_PLACE(address)][0];
-		if (page->tag == (address & ~(PAGE - 1u))) {
+		const struct T3Page* page = &t3->pages->page[p][T3_PLACE(address)][0];
+		if (page->tag == (address & ~(PAGE - 1u)) || (page = secondPage(t3, address, false))) {
 			t3->code = (struct T3Page) { address & ~(PAGE - 1u), page->host + (address & ~(PAGE - 1u)) };
 			t3->codePrivileged = p;
 			return loadHost(page->host + address, size);

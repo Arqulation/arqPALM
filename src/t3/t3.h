@@ -209,6 +209,8 @@ enum { T3_FLAT_PAGES = 1 << 20 };
 struct T3Pages {
 	// [privileged][by the address][writing]. (The system uses pages 2 MB apart by turns: they need places of their own)
 	struct T3Page page[2][T3_TLB][2];
+	// The page last put out of each of those places: two that share one may both be in use, and take turns then
+	struct T3Page second[2][T3_TLB][2];
 	// Which of them are taken, to forget them all; more than fit when all may be
 	uint16_t taken[T3_TAKEN];
 	unsigned takenCount;
