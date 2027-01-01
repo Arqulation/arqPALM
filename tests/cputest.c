@@ -18,6 +18,7 @@
 #define DATA 0x80000u
 #define PROGRAM 512
 #define WAYS 3
+#define NO_CODE 0xe7f000f0u   // what is fetched where there is nothing
 static const char* const ways[WAYS] = { "step", "0", "1" };
 
 static uint32_t seed = 1;
@@ -159,15 +160,16 @@ static void narrow(struct T3* const* t3, uint32_t at, const uint8_t* code, const
 	}
 }
 
-// Runs the interpreter, but no further than where the program has changed one of the next two instructions, which it has
-// fetched: what is run then is for a flush to settle, and there is none here
+// Runs the interpreter, but no further than where one of the next two instructions, which it has fetched, isn't what memory has
+// there: the program has changed it, which is for a flush to settle, and there is none here; or a load or store wrote its moved
+// base back to r15, which the architecture leaves open. What lies where there is no memory is as it was fetched, t3Peek's 0 aside
 static bool stepRuns(struct T3* t3, int32_t count) {
 	for (int32_t i = 0; i < count; ++i) {
 		t3CpuRun(t3, 1);
 		int const size = t3->cpu.cpsr & PSR_T ? 2 : 4;
 		for (int k = 0; k < 2; ++k) {
 			uint32_t const at = (t3->cpu.r[15] + (uint32_t) (k * size) - (uint32_t) size) & ~(uint32_t) (size - 1);
-			if (at >= RAM && at < RAM + T3_RAM_SIZE && t3Peek(t3, at, size) != t3->cpu.prefetch[k]) {
+			if (t3->cpu.prefetch[k] != NO_CODE && t3Peek(t3, at, size) != t3->cpu.prefetch[k]) {
 				return false;
 			}
 		}
