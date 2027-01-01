@@ -4,6 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "jit-internal.h"
 #include "large.h"
+#include "codemem.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +30,10 @@ void jitNameCode(const void* start, const void* end, const char* name) {
 static bool compileBlock(struct T3Jit* j, int core, struct Block* b, const struct Inst* insts, struct JitLink* links, int* linkCount) {
 #ifdef T3_NATIVE
 	if (j->native) {
-		return backendCompile(j, core, b, insts, links, linkCount);
+		codeMemWrite();
+		bool const ok = backendCompile(j, core, b, insts, links, linkCount);
+		codeMemRun();
+		return ok;
 	}
 #endif
 	return opsCompile(j, core, b, insts, links, linkCount);
@@ -38,7 +42,9 @@ static bool compileBlock(struct T3Jit* j, int core, struct Block* b, const struc
 static void patchJump(const struct T3Jit* j, uint8_t* site, const void* target) {
 #ifdef T3_NATIVE
 	if (j->native) {
+		codeMemWrite();
 		backendPatchJump(site, target);
+		codeMemRun();
 		return;
 	}
 #endif
@@ -68,7 +74,10 @@ static bool startCode(struct T3Jit* j, bool native) {
 			j->code = code;
 			j->codeEnd = j->code + CODE_SIZE;
 			j->native = true;
-			if (backendInit(j)) {
+			codeMemWrite();
+			bool const ok = backendInit(j);
+			codeMemRun();
+			if (ok) {
 				return true;
 			}
 			freeCode(j);
