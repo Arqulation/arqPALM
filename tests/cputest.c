@@ -122,11 +122,17 @@ static bool same(struct T3* const* t3, int program, int stretch, bool say) {
 	return true;
 }
 
+static uint32_t control;   // as a program finds it
+
 static void begin(struct T3* const* t3, bool flush, uint32_t at, const uint8_t* code, const uint32_t* regs, uint32_t cpsr) {
 	for (int w = 0; w < WAYS; ++w) {
 		struct T3* const t = t3[w];
 		if (flush) {
 			t3JitFlush(t);
+		}
+		if (t->cp.control != control) {   // (or what follows a program that turned translation on would only fault)
+			t->cp.control = control;
+			t3ForgetPages(t);
 		}
 		memcpy(t->ram + at, code, PROGRAM);
 		if (t->codePages && t->codePages[at >> 12]) {
@@ -160,11 +166,28 @@ static void narrow(struct T3* const* t3, uint32_t at, const uint8_t* code, const
 	}
 }
 
+// What ends a stretch early: a wait for an interrupt, sleep, and a new time for one of the timers, whose times are set to this
+enum { NO_TIME = 0x5ca1ab1e };
+static void settle(struct T3* t3) {
+	t3->idle = t3->asleep = false;
+	for (int i = 0; i < 4; ++i) {
+		t3->chip.timerMatch[i] = NO_TIME;
+	}
+}
+static bool ended(const struct T3* t3) {
+	bool is = t3->idle || t3->asleep;
+	for (int i = 0; i < 4; ++i) {
+		is = is || t3->chip.timerMatch[i] != NO_TIME;
+	}
+	return is;
+}
+
 // Runs the interpreter, but no further than where one of the next two instructions, which it has fetched, isn't what memory has
-// there: the program has changed it, which is for a flush to settle, and there is none here; or a load or store wrote its moved
-// base back to r15, which the architecture leaves open. What lies where there is no memory is as it was fetched, t3Peek's 0 aside
+// there: the program has changed it, which is for a flush to settle, and there is none here; or it wrote r15 in a way that the
+// architecture leaves open, as with a load's moved base. (Where there is no memory t3Peek has 0.) One by one, so that what ends
+// a stretch has to be looked for
 static bool stepRuns(struct T3* t3, int32_t count) {
-	for (int32_t i = 0; i < count; ++i) {
+	for (int32_t i = 0; i < count && !ended(t3); ++i) {
 		t3CpuRun(t3, 1);
 		int const size = t3->cpu.cpsr & PSR_T ? 2 : 4;
 		for (int k = 0; k < 2; ++k) {
@@ -191,6 +214,7 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("%s\n", t3[1]->jit && t3[2]->jit ? "all three ways" : "not all ways are there");
+	control = t3[0]->cp.control;
 	uint8_t* const state = malloc(t3StateSize(t3[0]));
 	if (!state) {
 		puts("no memory");
@@ -222,6 +246,9 @@ int main(int argc, char** argv) {
 		begin(t3, p % 4096 == 0, at, code, regs, cpsr);
 		for (int s = 0; s < 6; ++s) {
 			int32_t const count = 1 + (int32_t) below(60);
+			for (int w = 0; w < WAYS; ++w) {
+				settle(t3[w]);
+			}
 			if (!stepRuns(t3[0], count)) {
 				++left;
 				t3SaveState(t3[0], state);
@@ -237,6 +264,9 @@ int main(int argc, char** argv) {
 			}
 			for (int w = 1; w < WAYS; ++w) {
 				t3CpuRun(t3[w], count);
+				if (ended(t3[0])) {   // (compiled code counts a stretch that was cut short as a whole one)
+					t3[w]->instructions = t3[0]->instructions;
+				}
 			}
 			if (!same(t3, p, s, true)) {
 				narrow(t3, at, code, regs, cpsr);
@@ -250,7 +280,7 @@ int main(int argc, char** argv) {
 			return 1;
 		}
 	}
-	printf("%d programs, all the same; %d of them left when they changed what was already fetched\n", programs, left);
+	printf("%d programs, all the same; %d of them left when what was already fetched wasn't what memory had\n", programs, left);
 	for (int w = 0; w < WAYS; ++w) {
 		t3Destroy(t3[w]);
 	}
