@@ -381,6 +381,7 @@ void retro_run(void) {
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		bool const before = strip;
 		bool const was = stickDpad;
+		optionsForget();   // (a frontend may say so only once)
 		readOptions();
 		if (stickDpad != was) {
 			giveDescriptors();
