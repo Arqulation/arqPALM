@@ -943,6 +943,7 @@ struct T3* t3Create(const uint8_t* rom, size_t size) {
 	for (int i = 0; i < T3_PAGE_SETS; ++i) {
 		t3->pageSets[i].takenCount = T3_TAKEN + 1;
 	}
+	t3->pace = T3_PACE;
 	t3Reset(t3);
 	t3JitCreate(t3);
 	return t3;
@@ -985,6 +986,11 @@ void t3Button(struct T3* t3) {
 	t3->chip.resetStatus = 8;
 }
 
+void t3Speed(struct T3* t3, int percent) {
+	int const pace = (T3_PACE * percent + 50) / 100;
+	t3->pace = pace < 1 ? 1 : pace > 4 * T3_PACE ? 4 * T3_PACE : pace;
+}
+
 void t3Run(struct T3* t3, uint32_t ticks) {
 	t3->due = 0;
 	while (ticks) {
@@ -1012,7 +1018,7 @@ void t3Run(struct T3* t3, uint32_t ticks) {
 			if (slice > 64) {
 				slice = 64;
 			}
-			t3CpuRun(t3, (int32_t) slice * T3_PACE);
+			t3CpuRun(t3, (int32_t) slice * t3->pace);
 		}
 		ticks -= slice;
 		t3->owed += slice;

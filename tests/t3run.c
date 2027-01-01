@@ -135,6 +135,9 @@ int main(int argc, char** argv) {
 	}
 	t3->restless = getenv("RESTLESS") != NULL;
 	t3->cardFirst = getenv("SLOT1") != NULL;
+	if (getenv("CLOCK")) {   // the processor's speed, in percent
+		t3Speed(t3, atoi(getenv("CLOCK")));
+	}
 	// CARD=file is the image of a memory card, in a zip or not
 	static struct PalmFiles inserted;
 	struct PalmDisk held = { 0 };

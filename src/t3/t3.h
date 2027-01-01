@@ -267,6 +267,7 @@ struct T3 {
 	bool asleep;
 	struct T3Rest rest;
 	bool restless;   // it is never let rest
+	int32_t pace;    // instructions in a tick: T3_PACE, or what t3Speed says
 	uint8_t* rom;
 	uint8_t* ram;
 	struct T3Pages pageSets[T3_PAGE_SETS];
@@ -308,6 +309,8 @@ void t3Reset(struct T3*);
 void t3Button(struct T3*);
 // Runs for so many ticks of the 3.6864 MHz clock
 void t3Run(struct T3*, uint32_t ticks);
+// How fast its processor is, in percent of its own speed; its clocks and its sound keep theirs. At any time
+void t3Speed(struct T3*, int percent);
 // Unseen, only what the LCD unit itself keeps of a picture (its palette, its size) is brought up to date
 void t3Draw(struct T3*, bool seen);
 // state.c

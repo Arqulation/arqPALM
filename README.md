@@ -73,6 +73,9 @@ fewer, so a few older games that ask for four greys stop with a message, as they
 signature in every program that uses its own features, and refuses one without; the option Run Unsigned Zodiac Programs lets
 those run too.
 
+The option CPU Clock makes the processor of these two slower or faster, from 50% to 200%. On a device too slow for a game,
+50% takes about 30 to 40% less time a frame in the four measured; the heavy games then draw fewer pictures a second.
+
 A card goes into its second slot. Many of its own games keep their data on
 a card: when such a game's archive, or the "(Data)" one beside it, has files besides the program, arqPALM makes a card with them.
 

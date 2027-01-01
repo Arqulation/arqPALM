@@ -83,8 +83,8 @@ Arqulators' ARM core with memory management added. Palm OS 6 is not planned.
       two more Zodiac games in play 13.1 and 9.3, 16.0 and 11.2, and T3 games 24.4 and 8.4, 20.7 and 4.7, 13.1 and 10.0
 - [x] A program that waits by asking for its next event over and over rests between, as long as it draws nothing. It used
       to take all the processor there is
-- [ ] An older game that redraws without a pause takes all the time there is: 25 ms a frame on the RG353M, where the m515
-      plays it at full speed
+- [x] An older game whose menu redraws without a pause takes all the time there is: 24 ms a frame on the RG353M. Its matches
+      take 8 to 11, which is full speed; the option CPU Clock at 50% brings the menu to 14 or 15
 - [x] The library's games that stop, stay blank or lose their picture on it: 20 of 234, each looked into, and none found to be
       the emulator's doing. Most of them run on the m515. Nine write into the ROM, where the serial number is; four write to
       the first Palms' screen registers; two ask for a drawing call this system lacks; one takes a new bitmap's pixels to

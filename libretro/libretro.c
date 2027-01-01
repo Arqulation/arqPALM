@@ -55,6 +55,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Automatic takes the usual one. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Automatic" }, { "en", "English" }, { "de", "German" }, { "fr", "French" }, { "es", "Spanish" },
 			{ "ja", "Japanese" }, { "zh", "Chinese" }, { NULL, NULL } }, "auto" },
+	{ "arq_palm_cpu_clock", "CPU Clock", NULL,
+		"The speed of the Tungsten T3's and the Zodiac's processor, against the real one's. Below 100% is for a device too slow for a "
+		"game: most games keep their pace, but the heavy ones draw fewer pictures a second and load longer, and a few slow down. Above 100% makes "
+		"heavy ones smoother and takes a faster device. The other machines always run at their own speed.",
+		NULL, "system", { { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } }, "100" },
 	{ "arq_palm_strip", "Handwriting Area", NULL,
 		"The printed strip under the screen, with the writing area and its four buttons. Off gives the picture's "
 		"room to the screen. The Tungsten T3 and the Zodiac have none: that part of their screens is the system's.",
@@ -94,6 +99,13 @@ static uint8_t leftButton, rightButton;
 static int pictureWidth(void) { return t3 ? t3->zodiac ? T3_HEIGHT : T3_WIDTH : PALM_WIDTH; }
 static int pictureHeight(void) { return t3 ? t3->zodiac ? T3_WIDTH : T3_HEIGHT : strip ? PALM_HEIGHT + PALM_SILK : PALM_HEIGHT; }
 
+static void setClock(void) {
+	const char* const clock = optionValue(environ_cb, "arq_palm_cpu_clock");
+	if (t3) {
+		t3Speed(t3, clock && atoi(clock) > 0 ? atoi(clock) : 100);
+	}
+}
+
 static void readOptions(void) {
 	optionsRefresh(environ_cb);
 	strip = !optionIs(environ_cb, "arq_palm_strip", "disabled");
@@ -103,6 +115,7 @@ static void readOptions(void) {
 	const char* const speed = optionValue(environ_cb, "arq_palm_stick_speed");
 	stylusSpeed = speed && atoi(speed) > 0 ? atoi(speed) : 100;
 	stickDpad = !optionIs(environ_cb, "arq_palm_left_stick_dpad", "disabled");
+	setClock();
 }
 
 // --- Input
@@ -438,6 +451,7 @@ static bool useT3Rom(const char* path, bool zodiac) {
 	size_t size = 0;
 	uint8_t* const data = arqReadFile(path, &size);
 	t3 = data && t3RomKnown(data, size, zodiac) ? t3Create(data, size) : NULL;
+	setClock();
 	free(data);
 	if (t3 && logger) {
 		logger(RETRO_LOG_INFO, "arqPALM: system ROM %s\n", path);
