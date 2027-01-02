@@ -14,6 +14,7 @@
 
 #if defined(__linux__) || defined(T3_NATIVE)
 #include <sys/mman.h>
+#include "codemem.h"
 
 enum { T3_LARGE = 2 << 20 };
 
@@ -22,7 +23,7 @@ static inline size_t t3LargeSize(size_t size) { return (size + T3_LARGE - 1) & ~
 // All zeros, or NULL
 static inline void* t3LargeNew(size_t size, bool code) {
 	size = t3LargeSize(size);
-	uint8_t* const all = mmap(NULL, size + T3_LARGE, PROT_READ | PROT_WRITE | (code ? PROT_EXEC : 0), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	uint8_t* const all = mmap(NULL, size + T3_LARGE, PROT_READ | PROT_WRITE | (code ? PROT_EXEC : 0), code ? CODEMEM_FLAGS : MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (all == MAP_FAILED) {
 		return NULL;
 	}

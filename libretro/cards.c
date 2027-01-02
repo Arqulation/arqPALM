@@ -26,7 +26,7 @@ static struct Card {
 static unsigned count, chosen;
 static bool out, own;       // own: the first is the game
 static int in = NONE;       // which is in the slot
-static uint32_t wait;
+static uint32_t waitLeft;
 static struct PalmWritten* ownWritten;
 static retro_environment_t environ_cb;
 static retro_log_printf_t logger;
@@ -128,17 +128,17 @@ static void settle(void) {
 	if (before != NONE) {
 		keep(&cards[before]);
 	}
-	wait = wanted ? EMPTY_FRAMES : 0;
+	waitLeft = wanted ? EMPTY_FRAMES : 0;
 }
 
 void cardsFrame(void) {
-	if (wait && !--wait) {
+	if (waitLeft && !--waitLeft) {
 		putIn(chosen);
 	}
 }
 
 struct CardsComing cardsComing(void) {
-	return (struct CardsComing) { wait ? cards[chosen].base : 0, wait };
+	return (struct CardsComing) { waitLeft ? cards[chosen].base : 0, waitLeft };
 }
 
 static int find(uint32_t base) {
@@ -162,7 +162,7 @@ bool cardsReturn(uint32_t base, struct CardsComing coming) {
 			putIn((unsigned) now);
 		}
 	}
-	wait = waits ? coming.wait > EMPTY_FRAMES ? EMPTY_FRAMES : coming.wait : 0;
+	waitLeft = waits ? coming.wait > EMPTY_FRAMES ? EMPTY_FRAMES : coming.wait : 0;
 	if (now != NONE || waits) {
 		chosen = (unsigned) (waits ? next : now);
 		out = false;
@@ -272,7 +272,7 @@ void cardsOpen(retro_environment_t environment, retro_log_printf_t log, struct P
 	logger = log;
 	swapCard = swap;
 	memset(cards, 0, sizeof(cards));
-	count = chosen = wait = 0;
+	count = chosen = waitLeft = 0;
 	out = false;
 	in = NONE;
 	own = first != NULL;

@@ -4,6 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "../jit-compile.h"
 #include "a64/emit.h"
+#include "codemem.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -40,7 +41,7 @@ static uint32_t regOffset(int r) { return (uint32_t) (offsetof(struct T3, cpu) +
 
 // Tells the host about code that was written or changed.
 static void flushCode(void* start, void* end) {
-	__builtin___clear_cache((char*) start, (char*) end);
+	codeMemFlush((char*) start, (char*) end);
 }
 
 void backendPatchJump(uint8_t* site, const void* target) {
